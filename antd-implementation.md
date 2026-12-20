@@ -1,6 +1,6 @@
 # Ant Design 实现附录
 
-v1.0 · 2026-12-20 · 配套《控制台与管理后台 UI/UX 通用设计规范》v2.4
+v1.1 · 2026-12-20 · 配套《控制台与管理后台 UI/UX 通用设计规范》v2.5
 
 适用于使用 Ant Design（antd）或 Ant Design Vue 的 Web 控制台、管理后台与内部工具。正文（UIUX-design-universal.md）规定“用户看到什么、何时出现、怎么核对”；本附录规定“用 token、组件和原生行为怎样落地”。两者冲突时以正文为准；具体 API 以项目所用版本为准（以下按 antd 5.x / ant-design-vue 4.x 的公开 API 表述，升级后按版本文档核对）。
 
@@ -179,6 +179,14 @@ const appTheme = {
 - 业务语义薄组件（如状态映射 `StatusTag`）只做映射，不重写底层控件的键盘、焦点、弹层、校验、分页。
 - 自研/第三方组件必须：读取同一主题（`theme.useToken()` 或项目 CSS 变量）、支持键盘与可见焦点、提供可访问名称、纳入 §8 验收；不引入第二套 UI 库。
 
+### 3.7 机器值与复制
+
+- 主视图不渲染 ID、Hash、原始 key、状态码、数据版本等机器值（正文 §1.5）；用业务标题/人话说明对象。
+- 需要时把值变成动作：`Tooltip`（悬停与键盘聚焦都可触发）显示完整值；旁边放 `Button` 或图标按钮「复制编号」，`aria-label` 带对象名称（如“复制任务 A17 的编号”）。
+- 点击复制用 `navigator.clipboard.writeText` 写入剪贴板，成功用经 `App.useApp()` 取得的 `message.success` 提示；失败时降级到可手动选中的文本（或 `Typography.Text copyable` 的回退），不能静默失败。
+- 详情元数据区可用 `Typography.Text copyable` 或独立复制按钮按需列出；不要只用 `:hover` 显示值，也不能要求用户记住或手抄编号；键盘与触屏都能操作。
+- 业务编号（合同号、订单号等用户会称呼、搜索的编号）属于人话，按正常字段展示，不当机器值藏起来。
+
 ## 4. 数据与格式实现
 
 - **时区**：`DatePicker` 默认使用本地时区；接口值用 ISO 8601 带偏移（或项目契约规定的时间格式）；显示时标明时区；日期边界用服务端时间计算，不把本地日期当服务端边界。
@@ -229,6 +237,9 @@ const appTheme = {
 | 纯图标按钮无名称；表单控件无 label；弹层无名称 | UI-39、UI-40 | `aria-label`、`Form.Item` 标签、`title`/`aria-labelledby` |
 | DatePicker 直接提交本地化字符串；时区靠猜 | AC-05 | 接口用 ISO 8601 带偏移；显示时标明时区 |
 | 只换主题主色，浮层/浮层内控件仍用旧色 | AC-10、AC-12 | 用 `ConfigProvider` token 注入，浮层与触发器一起回归 |
+| 机器值（`wk-…`、`inv-…`、原始 key、`dataCommit`）直接铺在卡片/列表 | UI-54 | 主视图用人话标题；悬停/聚焦显示编号 + 复制按钮复制并反馈；详情元数据按需列出 |
+| 通用提示在每张卡片重复（如“决定会记入时间线…”） | UI-55 | 区块级说明一次或放进帮助入口 |
+| 默认铺解释/教程段，或每个词都放 `?` | UI-56 | 默认不写；非显然术语唯一 `?` 入口，键盘/触屏可达；决定前提直接可见 |
 
 ## 8. 实现验收（对照正文 AC-10、AC-12 及相关 AC/UI）
 
@@ -239,6 +250,7 @@ const appTheme = {
 - [ ] **表格**：服务端分页/排序/筛选、筛选回第 1 页、删除后页码正确、`rowKey` 稳定、加载保布局、空态有原因与出口、长文本可查看、过滤/批量范围与实际请求一致（AC-05、AC-21、UI-17、UI-18、UI-19）。
 - [ ] **反馈**：`message` 只做瞬时结果且经 `App.useApp()`；字段错误不弹 toast；持续错误用 `Alert`/`Result`；后台结果用 `notification`，同一结果不重复提示（AC-02）。
 - [ ] **按钮与图标**：纯图标按钮有名称；禁用有原因；危险动作确认文案写清对象与后果；提交中 loading（UI-39、UI-40）。
+- [ ] **机器值与复制**：主视图不出现 ID、Hash、原始 key 等机器值；需要时可悬停/聚焦查看并用复制按钮成功复制；纯图标按钮有名称；业务编号正常展示（正文 §1.5、AC-22）。
 - [ ] **可访问性**：键盘全流程、焦点可见且归还、200% 缩放与 320px 重排、24×24（触屏 44）目标、减少动效下可用（AC-06、AC-07）。
 - [ ] **桥接与升级**：任何 `--<prefix>-*` 桥接变量都有登记与移除条件；组件升级后对覆盖点与浮层做回归（AC-10）。
 - [ ] **映射回写**：发现通用问题按正文 §10 关联 `UI-xx` / `AC-xx` 回写；项目特例留在项目文档。
@@ -251,10 +263,12 @@ const appTheme = {
 - App（上下文 message/notification/modal）：<https://ant.design/components/app>
 - Table / Form / Select / DatePicker / Modal / Drawer / Tooltip / Popover：<https://ant.design/components/table> 等组件页
 - Ant Design Vue 主题：<https://antdv.com/docs/vue/customize-theme>
-- 主规范：[UIUX-design-universal.md](UIUX-design-universal.md)（v2.4）
+- 主规范：[UIUX-design-universal.md](UIUX-design-universal.md)（v2.5）
+- Typography 的 `copyable`：<https://ant.design/components/typography>
 
 ## 10. 变更记录
 
 | 版本 | 日期 | 改动 |
 |---|---|---|
+| v1.1 | 2026-12-20 | 补充 §3.7 机器值与复制交互实现（对应主规范 v2.5 §1.5、AC-22）及相应反模式、验收项。 |
 | v1.0 | 2026-12-20 | 初版：Ant Design token / 主题注入、组件选型与原生行为约束、数据格式、可访问性与响应式实现、实现反模式、验收清单。 |
