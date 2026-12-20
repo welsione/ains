@@ -7,11 +7,12 @@
 | 规范 | 适用场景 | 当前版本 |
 | --- | --- | --- |
 | [控制台与管理后台 UI/UX 通用设计规范](UIUX-design-universal.md) | Web 控制台、管理后台、内部工具、数据平台 | [v2.4](https://github.com/welsione/design-guidelines/blob/uiux-v2.4/UIUX-design-universal.md) |
+| [Ant Design 实现附录](antd-implementation.md) | 配合主规范在 Ant Design / Ant Design Vue 项目落地：token、组件选型、原生行为与实现验收 | v1.0 |
 
 ## 如何使用
 
 - **开始设计**　从[快速使用](UIUX-design-universal.md#0-快速使用)入手，先确定用户眼下要做的决定，再安排[何时展示各项信息](UIUX-design-universal.md#12-逐项决定何时展示)。
-- **开发组件**　对照[组件与表单样式](UIUX-design-universal.md#23-组件与表单样式)，一起检查输入框、下拉面板、选中标记和键盘焦点。
+- **开发组件**　对照[组件与表单样式](UIUX-design-universal.md#23-组件与表单样式)，一起检查输入框、下拉面板、选中标记和键盘焦点；Ant Design / Ant Design Vue 项目同时按[实现附录](antd-implementation.md)落 token 与组件行为。
 - **评审交付**　按[验收场景](UIUX-design-universal.md#9-验收)实际操作，记录未通过的编号、复现步骤和证据。
 
 给 AI 编程助手的提示词可以直接放在项目需求前。

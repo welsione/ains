@@ -377,3 +377,5 @@ v2.4 · 2026-12-20 · 适用于 Web 控制台、管理后台、内部工具和�
 按项目版本核对。导航用 `Menu`、`Tabs`，查阅用 `Table`、`Descriptions`，表单用 `Form.Item`、`Select`、`DatePicker`，复核用 `Drawer`、`Modal`，反馈用 `Alert`、`Result`。
 
 用 `ConfigProvider` 统一表单、浮层和通知的[主题](https://ant.design/docs/react/customize-theme/)与语言。[Tooltip](https://ant.design/components/tooltip/) 兼顾悬停与聚焦，另测 Esc、触屏与读屏。图标按钮仍需独立名称。
+
+完整的 token 注入、组件选型、原生行为约束与实现验收见 [Ant Design 实现附录](antd-implementation.md)（v1.0）。
