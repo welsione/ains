@@ -6,8 +6,8 @@
 
 | 规范 | 适用场景 | 当前版本 |
 | --- | --- | --- |
-| [控制台与管理后台 UI/UX 通用设计规范](UIUX-design-universal.md) | Web 控制台、管理后台、内部工具、数据平台 | [v2.5](https://github.com/welsione/design-guidelines/blob/uiux-v2.5/UIUX-design-universal.md) |
-| [Ant Design 实现附录](antd-implementation.md) | 配合主规范在 Ant Design / Ant Design Vue 项目落地：token、组件选型、原生行为与实现验收 | [v1.1](https://github.com/welsione/design-guidelines/blob/uiux-v2.5/antd-implementation.md) |
+| [控制台与管理后台 UI/UX 通用设计规范](UIUX-design-universal.md) | Web 控制台、管理后台、内部工具、数据平台 | [v2.6](https://github.com/welsione/design-guidelines/blob/uiux-v2.6/UIUX-design-universal.md) |
+| [Ant Design 实现附录](antd-implementation.md) | 配合主规范在 Ant Design / Ant Design Vue 项目落地：token、组件选型、原生行为与实现验收 | [v1.2](https://github.com/welsione/design-guidelines/blob/uiux-v2.6/antd-implementation.md) |
 
 ## 如何使用
 
@@ -21,6 +21,6 @@
 
 ## 版本与维护
 
-每份规范独立版本化，`main` 保留当前生效的正文。需要稳定复现时，使用目录中的版本链接或 [Git 标签](https://github.com/welsione/design-guidelines/tags)。公开标签从 `uiux-v2.4` 开始（当前 `uiux-v2.5`），更早的改动见[变更记录](UIUX-design-universal.md#11-变更记录)。
+每份规范独立版本化，`main` 保留当前生效的正文。需要稳定复现时，使用目录中的版本链接或 [Git 标签](https://github.com/welsione/design-guidelines/tags)。公开标签从 `uiux-v2.4` 开始（当前 `uiux-v2.6`），更早的改动见[变更记录](UIUX-design-universal.md#11-变更记录)。
 
 更新时优先合并已有规则，保留编号，补充能复现问题的验收步骤。新增规范时，在目录中写明适用场景、文档入口和版本。项目专属的业务口径与测试数据留在对应项目中。

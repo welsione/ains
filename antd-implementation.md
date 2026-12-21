@@ -1,6 +1,6 @@
 # Ant Design 实现附录
 
-v1.1 · 2026-12-20 · 配套《控制台与管理后台 UI/UX 通用设计规范》v2.5
+v1.2 · 2026-12-21 · 配套《控制台与管理后台 UI/UX 通用设计规范》v2.6
 
 适用于使用 Ant Design（antd）或 Ant Design Vue 的 Web 控制台、管理后台与内部工具。正文（UIUX-design-universal.md）规定“用户看到什么、何时出现、怎么核对”；本附录规定“用 token、组件和原生行为怎样落地”。两者冲突时以正文为准；具体 API 以项目所用版本为准（以下按 antd 5.x / ant-design-vue 4.x 的公开 API 表述，升级后按版本文档核对）。
 
@@ -153,6 +153,8 @@ const appTheme = {
 - `Upload`：`beforeUpload` 校验类型与大小；使用真实上传/`customRequest` 显示进度；失败可重试、可移除，不伪造成功；服务端返回文件标识后再引用。
 - `Switch`：只用于即时生效的设置；请求期间 `loading` 且控制为受控值；失败回滚并说明；提交型开关不替代主提交动作。
 - 搜索/筛选：区分生效条件与草稿条件；支持输入法合成（`compositionstart/end`）、Enter 立即提交、防抖 300ms；筛选变更回第 1 页并清理失效条件。
+- **表单复杂度参考（项目起点，非硬规则）**：字段 <7 不分组；7–15 建议分组；动态增减表单项 ≤3 项；可编辑表格 2–5 项；折叠面板编辑 6–8 项；抽屉编辑 >8 项。来自 Ant Design 表单页研究，按实际任务测试取舍。
+- **折叠/手风琴**：`Collapse` 的 `accordion` 模式一次只开一节；不嵌套折叠；不把决定必需信息放进折叠；表单区块有独立提交按钮时，写清作用于当前区块还是整个表单。
 
 ### 3.4 导航
 
@@ -251,6 +253,7 @@ const appTheme = {
 - [ ] **反馈**：`message` 只做瞬时结果且经 `App.useApp()`；字段错误不弹 toast；持续错误用 `Alert`/`Result`；后台结果用 `notification`，同一结果不重复提示（AC-02）。
 - [ ] **按钮与图标**：纯图标按钮有名称；禁用有原因；危险动作确认文案写清对象与后果；提交中 loading（UI-39、UI-40）。
 - [ ] **机器值与复制**：主视图不出现 ID、Hash、原始 key 等机器值；需要时可悬停/聚焦查看并用复制按钮成功复制；纯图标按钮有名称；业务编号正常展示（正文 §1.5、AC-22）。
+- [ ] **披露控件与密度**：同一区块一个主要展开入口、位置固定、展开状态保持、无内容移除不禁用、手风琴单开不嵌套；高频角色可用紧凑密度，低频页面保持疏朗（正文 §4.2、§2.2）。
 - [ ] **可访问性**：键盘全流程、焦点可见且归还、200% 缩放与 320px 重排、24×24（触屏 44）目标、减少动效下可用（AC-06、AC-07）。
 - [ ] **桥接与升级**：任何 `--<prefix>-*` 桥接变量都有登记与移除条件；组件升级后对覆盖点与浮层做回归（AC-10）。
 - [ ] **映射回写**：发现通用问题按正文 §10 关联 `UI-xx` / `AC-xx` 回写；项目特例留在项目文档。
@@ -263,12 +266,14 @@ const appTheme = {
 - App（上下文 message/notification/modal）：<https://ant.design/components/app>
 - Table / Form / Select / DatePicker / Modal / Drawer / Tooltip / Popover：<https://ant.design/components/table> 等组件页
 - Ant Design Vue 主题：<https://antdv.com/docs/vue/customize-theme>
-- 主规范：[UIUX-design-universal.md](UIUX-design-universal.md)（v2.5）
+- 主规范：[UIUX-design-universal.md](UIUX-design-universal.md)（v2.6）
 - Typography 的 `copyable`：<https://ant.design/components/typography>
+- Ant Design 表单页研究：<https://ant.design/docs/spec/research-form-cn>
 
 ## 10. 变更记录
 
 | 版本 | 日期 | 改动 |
 |---|---|---|
+| v1.2 | 2026-12-21 | 配套主规范 v2.6：补充表单复杂度参考阈值、Collapse 手风琴单开/不嵌套实现与披露控件/密度验收项。 |
 | v1.1 | 2026-12-20 | 补充 §3.7 机器值与复制交互实现（对应主规范 v2.5 §1.5、AC-22）及相应反模式、验收项。 |
 | v1.0 | 2026-12-20 | 初版：Ant Design token / 主题注入、组件选型与原生行为约束、数据格式、可访问性与响应式实现、实现反模式、验收清单。 |
