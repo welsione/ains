@@ -1,136 +1,189 @@
-# AI 原生开发脚手架
+# AI Native Scaffold
 
-**Contract-first（契约先行）· JSON 驱动的低代码前端 + 平台唯一流程状态机 + 可生成项目与自动化验收。**
+一个**可生成、可运行、可验证**的 AI 原生应用开发脚手架：用 JSON 定义页面和流程，把业务代码限制在受控边界内，由平台统一维护流程状态。
 
-这个仓库已从「设计规范集」升级为 **AI 原生应用开发脚手架**：
-它把第一性原理（实现变便宜、注意力最稀缺）和复利原理（把已验证的判断沉淀为契约/模板/测试/门禁）落成了一套可以**直接运行、复制、验证、扩展**的工程底座。
+适合用来起步内部工具、B 端 SaaS、数据处理/Agent 流水线等「多页面 + 多服务 + 可追踪流程」的应用。
 
-设计规范仍然保留并继续维护，位于 [docs/design](docs/design/README.md)；历史 Git 标签（`uiux-v2.6` 等）保持不变。
+![AI Native Scaffold demo](docs/artifacts/ui-after-submit.png)
 
-## 30 秒开始
+> 截图来自仓库内置模板：Amis JSON 页面、自定义 React 组件、流程列表都由同一套平台契约驱动。
+
+## 这个项目解决什么问题
+
+AI 能很快生成代码，但直接让 AI 写完整应用常常会遇到：
+
+- 前端只写正常路径，加载、空数据、错误、禁用、权限等状态缺失；
+- 后端每次加需求就多一层 Service/DTO/包装器，代码越来越难维护；
+- 流程状态散落在各个服务里，重试、超时、幂等和排查靠人记；
+- 页面、接口、事件、流程各说各话，换个实现就要全链路重写。
+
+这个仓库给出一套**能直接跑起来的最小答案**：
+
+- 页面用受限 JSON 描述；模板覆盖不了的交互，通过受控的 React 扩展补足；
+- 平台是唯一流程状态机；业务服务只做单步工作并回报结果；
+- 前后端通过 JSON Schema / OpenAPI 契约交互；
+- 生成的新项目自带契约测试、端到端测试、构建与 CI；
+- 模板和规范本身是可复用的资产，不绑定某一种后端语言或基础设施。
+
+## 快速开始
 
 要求：**Node.js >= 24**、**pnpm 10**。
 
+### 1. 运行参考应用
+
 ```bash
-# 1) 安装模板依赖，运行参考应用
 pnpm install:template
 pnpm demo
-# 打开 http://127.0.0.1:8787
+```
 
-# 2) 从模板创建一个新项目
+打开 <http://127.0.0.1:8787>。
+
+体验流程：
+
+- 「模板页（Amis JSON）」：填写单号与 URL，启动 `A 抓取 → B 分析 → C 落库` 流程；
+- 页面顶部「自定义组件 · 实时状态汇总」：由注册到 Amis 的 React 渲染器实时渲染；
+- 「流程时间线（React 扩展页）」：查看定义快照、任务重试和审计事件；
+- 业务单号用 `retry-` 开头可演示失败重试，用 `agent-fail-` 开头可演示不可重试失败。
+
+### 2. 创建新项目
+
+```bash
 pnpm create:app ../my-app --title "My App"
 cd ../my-app
 pnpm demo
 pnpm verify
 ```
 
-`pnpm create:app` 默认复制模板后直接安装依赖；可用 `--no-install` 只生成目录。它拒绝覆盖非空目录。
+`pnpm create:app` 会复制 `templates/base`，替换项目名与标题并安装依赖；不会覆盖非空目录。支持 `--name`、`--title`、`--no-install`。
 
-## 这套脚手架是什么
+### 3. 验收
 
-不是只有一份蓝图文档。仓库存放的是**一个经过验证的模板 + 一个生成 CLI + 可执行的契约与门禁**：
-
-| 组成 | 位置 | 作用 |
-|---|---|---|
-| 可运行参考应用 / 模板 | [templates/base](templates/base/) | 完整最小闭环：Amis JSON 页面 + 自定义 React 渲染器 + 整页扩展 + 平台唯一流程状态机 + A/B/C Worker |
-| 脚手架 CLI | [packages/create-ai-native-app](packages/create-ai-native-app/) | 复制模板、替换项目名/标题、安装依赖；含单元测试与生成应用冒烟测试 |
-| 平台蓝图 | [docs/PLATFORM-BLUEPRINT.md](docs/PLATFORM-BLUEPRINT.md) | 架构、契约、技术选型、分阶段路线、风险与门禁 |
-| 契约开发规范 | [docs/CODE-universal.md](docs/CODE-universal.md) | 接缝、契约签名/语义、契约测试、盲实现等第一性原理 |
-| 脚手架使用手册 | [docs/SCAFFOLD.md](docs/SCAFFOLD.md) | 生成、运行、扩页面/扩展/流程、契约边界、CI、排障、生产迁移 |
-| 设计规范 | [docs/design](docs/design/README.md) | 控制台与管理后台 UI/UX v2.6 + Ant Design 实现附录 v1.2 |
-| 验收记录 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | 测试、构建、浏览器验收结果与截图（[docs/artifacts](docs/artifacts/)） |
-
-## 模板里已经有什么
-
-- **前端**：React + TypeScript + Vite + **Amis 6.13**（Apache-2.0）。页面 JSON 由 `GET /api/pages/processes` 下发；页面内嵌 `process-state-summary` 自定义 Amis 渲染器；第二个标签页是整页 React 扩展 `process-timeline`。
-- **后端平台**：Fastify + Ajv（JSON Schema 校验）+ Node 内置 SQLite（仅本地演示）。平台实现**唯一流程状态机**：幂等启动、流程版本固定、任务租约、超时扫描、重试退避、输出契约校验、重复/过期回报、取消、审计时间线、租户/应用隔离。
-- **Worker**：独立进程轮询任务，模拟 A 抓取 / B Agent 分析 / C 业务落库；大内容写对象存储目录并只传引用；业务记录归服务自己。
-- **契约**：`contracts/schemas`（页面/API/任务回报/事件/DTO）、`contracts/workflows`（版本化流程定义）、`contracts/pages`（Amis 页面 JSON）、`contracts/JSON-GUIDE.md`（逐字段注释）。
-- **质量门禁**：TypeScript 严格检查；12 个流程/API 测试（正常、幂等、租户隔离、重试、不可重试失败、契约违约、过期/重复回报、超时、取消、版本固定）；API/Worker E2E；真实浏览器 Playwright UI E2E；端口/数据隔离；同端口旧实例自动清理。
-- **CI**：根仓库与模板各自带 GitHub Actions；根 CI 运行模板全量验收 + CLI 单测 + 生成项目安装与验证。
-
-## 契约边界（哪些可变，哪些不能动）
-
-```text
-渲染器/端壳(可替换)
-   │ 页面契约(固定/版本)
-平台 API(实现可替换)
-   ├─ API / 租户上下文契约(固定)
-   ├─ 扩展契约(固定) ──▶ 扩展组件/页面(可自定义)
-   ├─ 流程定义契约(固定语义) ──▶ 流程引擎(实现可替换，需适配映射)
-   │                                └─ 任务/回报契约(固定) ──▶ Worker(任意语言)
-   ├─ 领域/事件契约(固定) ──▶ 事件总线、其他服务(实现可替换)
-   └─ 端口契约(通知/支付/集成) ──▶ Provider/Adapter(可替换)
+```bash
+pnpm verify
 ```
 
-- **契约边界**：页面/扩展/API/租户上下文/流程定义/任务回报/领域 DTO/事件信封/平台状态机语义/外部端口。
-- **可替换或自定义**：前端渲染器/端壳、后端语言与框架、Worker 语言与实现、数据库/队列/对象存储、身份/授权/通知/支付/集成 Provider、部署拓扑、AI 模型/Prompt（放在 Worker 或网关后）、模板页配置与受控扩展。
-- **红线**：平台是唯一流程状态机；业务服务不决定下一跳/不绕过平台；契约变更必须版本化；JSON 禁止任意脚本；租户上下文由认证/网关派生；大对象只传引用；支付/安全/并发/迁移核心必须人审。
+根目录会依次执行：
 
-完整对照表与替换规则见 [docs/SCAFFOLD.md](docs/SCAFFOLD.md) 和 [docs/PLATFORM-BLUEPRINT.md](docs/PLATFORM-BLUEPRINT.md)。
+1. 模板完整验收（TypeScript、12 个流程/API 测试、前端构建、API/Worker E2E、Playwright 浏览器 E2E）；
+2. 脚手架 CLI 4 个单元测试；
+3. 生成一个全新项目并安装依赖，执行 `pnpm verify:core`。
+
+模板目录内也可单独运行：
+
+```bash
+cd templates/base
+pnpm verify       # 全量（含浏览器 UI E2E）
+pnpm verify:core  # 不含浏览器
+```
+
+需要 Chromium 才能跑 `ui:e2e`：先执行 `pnpm exec playwright-core install chromium`，或设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE`。
+
+## 模板包含什么
+
+- **前端**：React + TypeScript + Vite + Amis 6；页面 JSON 由平台 API 下发；支持 Amis 自定义渲染器和整页 React 扩展；
+- **后端**：Fastify + Ajv（JSON Schema 校验）；本地用 Node 内置 SQLite 演示持久化；
+- **平台状态机**：幂等启动、流程定义版本固定、任务租约、超时扫描、重试退避、输出契约校验、重复/过期回报、取消、审计时间线、多租户隔离；
+- **Worker**：独立进程轮询任务，模拟 A 抓取 / B 分析 / C 落库；大对象写对象存储并只传引用；
+- **契约**：`templates/base/contracts/` 下有页面 JSON、流程定义、任务/事件/领域 Schema，以及逐字段注释的 `JSON-GUIDE.md`；
+- **质量门禁**：测试、E2E、UI E2E、模板 CI、生成项目 CI 都已接好；
+- **脚手架 CLI**：`packages/create-ai-native-app/`，无运行时依赖。
+
+## 工作方式
+
+```text
+Web (Amis 页面 JSON + React 扩展)
+        │  页面契约 / API 契约
+        ▼
+平台 API + 流程状态机（唯一状态所有者）
+        │  任务 / 回报契约
+        ▼
+A/B/C Worker（任意语言；只做单步业务并幂等回报）
+```
+
+核心约定：
+
+- 页面 JSON 只描述布局、组件和允许的交互；复杂交互走扩展；
+- 流程定义只描述步骤、超时、重试和下一步；业务逻辑在 Worker；
+- 平台决定流程状态和下一跳，服务不互相直接调用，也不保存「流程走到哪」；
+- 跨边界数据用 JSON Schema 约束，大对象传引用；内部领域模型各自维护。
+
+更完整的架构、技术选型和落地路线见 [docs/PLATFORM-BLUEPRINT.md](docs/PLATFORM-BLUEPRINT.md)。
+
+## 契约边界
+
+| 部分 | 性质 | 说明 |
+|---|---|---|
+| 页面契约 | 稳定边界 | `pageId`、`schemaVersion`、页面 JSON 允许的组件/动作 |
+| 扩展契约 | 稳定边界 | manifest、host API 版本、权限、错误边界 |
+| API / 租户上下文契约 | 稳定边界 | 请求/响应、错误、幂等、由网关派生租户身份 |
+| 流程定义 / 任务回报契约 | 稳定边界 | 步骤、版本、`attempt`、输出 Schema、重试/超时语义 |
+| 领域 DTO / 事件契约 | 稳定边界 | 按边界共享 Schema，版本化；大对象引用 |
+| 渲染器 / 前端壳 | 可替换 | Amis、自研、RN、DivKit 等需适配页面契约 |
+| 后端语言 / 框架 | 可替换 | 只需实现同一 API、错误和幂等语义 |
+| Worker / 业务服务 | 可替换、可自定义 | 任意语言和内部实现，遵守任务/回报契约 |
+| 数据库 / 队列 / 对象存储 / 身份 / 通知 / 支付 / 模型 | 可替换 | 通过适配器/端口接入，保留隔离与幂等语义 |
+| 流程引擎 | 可替换 | Conductor / Temporal 等可换，需映射同一流程语义；平台唯一状态机归属不变 |
+
+完整规则和开发配方见 [docs/SCAFFOLD.md](docs/SCAFFOLD.md)。
+
+## 常用命令
+
+| 命令 | 作用 |
+|---|---|
+| `pnpm install:template` | 安装模板依赖 |
+| `pnpm demo` | 运行参考应用（8787）；自动清理同端口旧 demo |
+| `pnpm dev` | 开发模式：Vite 5173 + API + Worker |
+| `pnpm create:app <目录>` | 从模板生成新项目 |
+| `pnpm verify:template` | 模板全量验收（含 UI E2E） |
+| `pnpm test:scaffold` | CLI 单元测试 |
+| `pnpm verify:scaffold` | 生成全新项目、安装并跑核心验收 |
+| `pnpm verify` | 以上全部 |
 
 ## 仓库结构
 
 ```text
 .
 ├── docs/
-│   ├── PLATFORM-BLUEPRINT.md         # 完整架构蓝图
-│   ├── CODE-universal.md             # 契约先行开发规范
-│   ├── SCAFFOLD.md                   # 脚手架使用手册
-│   ├── VERIFICATION.md               # 验收记录
-│   ├── artifacts/                    # 验收截图
-│   └── design/                       # UI/UX 设计规范 + AntD 附录
-├── templates/base/                   # 可运行模板 / 参考应用（独立 pnpm 项目）
-│   ├── contracts/                    # Schema / 页面 / 流程定义 / JSON 导读
-│   ├── server/src/                   # 平台 API + 流程状态机 + Worker
-│   ├── web/src/                      # Amis 页面 + React 扩展
-│   ├── tests/                        # 流程/API 契约测试
-│   ├── scripts/                      # demo / E2E / UI E2E
-│   └── .github/workflows/ci.yml      # 生成应用自带 CI
-├── packages/create-ai-native-app/    # 脚手架 CLI、测试、生成冒烟脚本
-├── .github/workflows/ci.yml          # 仓库根 CI
-└── package.json                      # 根脚本：demo / create:app / verify
+│   ├── PLATFORM-BLUEPRINT.md       # 架构蓝图：契约、选型、阶段、风险
+│   ├── CODE-universal.md           # 契约先行开发规范
+│   ├── SCAFFOLD.md                 # 脚手架使用手册
+│   ├── VERIFICATION.md             # 验收记录
+│   ├── artifacts/                  # 验收截图
+│   └── design/                     # 控制台 UI/UX 规范 v2.6 + AntD 附录
+├── templates/base/                 # 可运行模板 / 参考应用
+│   ├── contracts/                  # JSON Schema、流程定义、Amis 页面 JSON
+│   ├── server/src/                 # 平台 API、流程状态机、Worker
+│   ├── web/src/                    # Amis 页面 + React 扩展
+│   ├── tests/                      # 流程/API 契约测试
+│   ├── scripts/                    # demo / E2E / UI E2E
+│   └── .github/workflows/ci.yml    # 生成项目自带 CI
+├── packages/create-ai-native-app/  # 脚手架 CLI、测试、生成冒烟
+├── .github/workflows/ci.yml        # 仓库 CI
+└── package.json
 ```
 
-## 验收命令
+## 文档
 
-```bash
-# 模板（完整：含浏览器 UI E2E）
-pnpm verify:template
+- [平台蓝图](docs/PLATFORM-BLUEPRINT.md)：为什么这样设计、技术选型、多租户、分阶段路线、风险与门禁
+- [脚手架手册](docs/SCAFFOLD.md)：生成、运行、扩展页面/组件/流程、契约边界、CI、排障、生产迁移
+- [契约开发规范](docs/CODE-universal.md)：接缝、签名/语义、契约测试、盲实现
+- [JSON 导读](templates/base/contracts/JSON-GUIDE.md)：模板里的页面与流程 JSON 逐字段注释
+- [UI/UX 规范](docs/design/README.md)：管理后台设计规范 v2.6（含 Ant Design 附录）
+- [验收记录](docs/VERIFICATION.md)：本地与 CI 的测试/构建/浏览器验收证据
 
-# 脚手架 CLI 单元测试
-pnpm test:scaffold
+## 当前边界
 
-# 生成一个全新项目 + 安装 + 核心验证（typecheck / 单测 / 构建 / API+Worker E2E）
-pnpm verify:scaffold
+这是一个**可运行模板和脚手架**，不是开箱即用的生产平台：
 
-# 全部
-pnpm verify
-```
+- 模板用 Node 内置 SQLite + 本地状态机，方便零 Docker 验证语义；生产替换为 PostgreSQL + Conductor OSS（备选 Temporal）+ NATS JetStream 等，见蓝图。
+- 未包含真实鉴权、支付、通知、外部集成、Tauri 桌面壳和移动端渲染器。
+- 当前页面 JSON 是 Amis 方言；如果要让渲染器完全可替换，需按蓝图拆一层薄页面协议，再让 Amis/RN/DivKit 做适配器。
+- 生产使用前请核对第三方组件许可（Orkes、Camunda、Zitadel 等）并补充安全、压测与合规审查。
 
-模板本地也提供：
+## 仓库历史
 
-```bash
-cd templates/base
-pnpm verify       # 全量
-pnpm verify:core  # 不含浏览器
-```
-
-验收基于独立端口 `8799` 与临时数据目录，不会污染正在运行的 `pnpm demo`（8787 / `data/`）。
-
-## 当前边界（模板，不是生产系统）
-
-- 模板用本地状态机和 SQLite 验证平台契约与语义；生产替换路径（Conductor OSS / Orkes、Temporal、PostgreSQL、NATS JetStream、Keycloak/Zitadel、OpenFGA、Novu、Stripe/Adyen、OTel）见蓝图。
-- 不含 Tauri 桌面壳与移动 Expo 渲染器，不含真实爬虫/LLM/支付/通知/鉴权。
-- 模板页面 JSON 当前使用 Amis 方言；若要让渲染器完全可替换，应按蓝图新增薄页面协议再让 Amis/RN/DivKit 做适配器。
-- 许可证、生产许可（如 Orkes/Camunda/Zitadel）安全审查与压测需在落地前按官方文档核对。
-
-## 历史
-
-设计规范集的内容与版本标签继续保留：
+这个仓库最初是「设计规范集」，现在定位为 **AI 原生开发脚手架**；原有设计规范仍然保留并继续维护：
 
 - [控制台与管理后台 UI/UX 通用设计规范 v2.6](docs/design/UIUX-design-universal.md)
 - [Ant Design 实现附录 v1.2](docs/design/antd-implementation.md)
-- 版本标签：[`uiux-v2.6`](https://github.com/welsione/design-guidelines/tree/uiux-v2.6) 等
-
-仓库 GitHub URL 暂保持 `welsione/design-guidelines` 以兼容旧链接与标签；对外定位、README、描述与内容结构已切换为 AI 原生开发脚手架。
+- 历史版本标签：`uiux-v2.4` … `uiux-v2.6`（GitHub URL 暂保留以兼容旧链接）
