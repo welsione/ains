@@ -186,4 +186,4 @@ A/B/C Worker（任意语言；只做单步业务并幂等回报）
 
 - [控制台与管理后台 UI/UX 通用设计规范 v2.6](docs/design/UIUX-design-universal.md)
 - [Ant Design 实现附录 v1.2](docs/design/antd-implementation.md)
-- 历史版本标签：`uiux-v2.4` … `uiux-v2.6`（GitHub URL 暂保留以兼容旧链接）
+- 历史版本标签：`uiux-v2.4` … `uiux-v2.6`（旧仓库 URL 自动重定向到新仓库）

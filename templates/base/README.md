@@ -3,10 +3,10 @@
 > 这是 **AI 原生开发脚手架**的可运行模板 / 参考应用。
 > 使用 `pnpm create:app <目录>`（仓库根目录执行）可复制本目录并生成一个新项目。
 >
-> - 完整方案：[PLATFORM-BLUEPRINT.md](https://github.com/welsione/design-guidelines/blob/main/docs/PLATFORM-BLUEPRINT.md)
-> - 契约先行规范：[CODE-universal.md](https://github.com/welsione/design-guidelines/blob/main/docs/CODE-universal.md)
-> - UI/UX 规范：[design/README.md](https://github.com/welsione/design-guidelines/blob/main/docs/design/README.md)
-> - 脚手架使用：[SCAFFOLD.md](https://github.com/welsione/design-guidelines/blob/main/docs/SCAFFOLD.md)
+> - 完整方案：[PLATFORM-BLUEPRINT.md](https://github.com/welsione/ai-native-scaffold/blob/main/docs/PLATFORM-BLUEPRINT.md)
+> - 契约先行规范：[CODE-universal.md](https://github.com/welsione/ai-native-scaffold/blob/main/docs/CODE-universal.md)
+> - UI/UX 规范：[design/README.md](https://github.com/welsione/ai-native-scaffold/blob/main/docs/design/README.md)
+> - 脚手架使用：[SCAFFOLD.md](https://github.com/welsione/ai-native-scaffold/blob/main/docs/SCAFFOLD.md)
 > - JSON 导读：[contracts/JSON-GUIDE.md](contracts/JSON-GUIDE.md)
 
 ## 这个模板演示什么
@@ -68,7 +68,7 @@ pnpm verify:core  # 不含浏览器：typecheck + 单测 + 构建 + API/Worker E
 - `e2e` / `ui:e2e` 默认使用独立端口 `8799` 和临时数据目录，不会影响正在运行的 `pnpm demo`；可用 `E2E_PORT` 覆盖。
 - `ui:e2e` 使用本机 Chromium（Playwright cache 或系统 Chrome）；可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chrome` 覆盖。
 - `pnpm verify:core` 可在无浏览器环境运行，供脚手架生成测试与 CI 的基础校验使用。
-- 参考验收证据：[docs/VERIFICATION.md](https://github.com/welsione/design-guidelines/blob/main/docs/VERIFICATION.md) 与仓库 `docs/artifacts/` 截图。
+- 参考验收证据：[docs/VERIFICATION.md](https://github.com/welsione/ai-native-scaffold/blob/main/docs/VERIFICATION.md) 与仓库 `docs/artifacts/` 截图。
 
 ## 契约与职责
 
