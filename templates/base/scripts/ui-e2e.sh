@@ -15,12 +15,13 @@ worker_pid=""
 cleanup() {
   if [[ -n "${worker_pid}" ]]; then kill "${worker_pid}" 2>/dev/null || true; fi
   if [[ -n "${server_pid}" ]]; then kill "${server_pid}" 2>/dev/null || true; fi
-  wait 2>/dev/null || true
+  wait "${worker_pid}" 2>/dev/null || true
+  wait "${server_pid}" 2>/dev/null || true
   rm -rf "${tmpdir}"
 }
 trap cleanup EXIT
 
-PORT="${port}" pnpm exec tsx server/src/server.ts > /tmp/demo-ui-server.log 2>&1 &
+PORT="${port}" node --import tsx server/src/server.ts > /tmp/demo-ui-server.log 2>&1 &
 server_pid=$!
 
 ready=false
@@ -37,7 +38,7 @@ if [[ "${ready}" != "true" ]]; then
   exit 1
 fi
 
-pnpm exec tsx server/src/worker.ts > /tmp/demo-ui-worker.log 2>&1 &
+node --import tsx server/src/worker.ts > /tmp/demo-ui-worker.log 2>&1 &
 worker_pid=$!
 
 if ! node scripts/ui-check.mjs; then
