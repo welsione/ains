@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../..');
-const cli = path.join(repoRoot, 'packages/create-ai-native-app/bin/create-ai-native-app.mjs');
+const cli = path.join(repoRoot, 'packages/create-ains-app/bin/create-ains-app.mjs');
 
 function runCli(args, options = {}) {
   return spawnSync(process.execPath, [cli, ...args], {
@@ -24,7 +24,7 @@ function tempDir(t, prefix = 'create-ai-native-test-') {
 test('--help prints usage and exits 0', () => {
   const result = runCli(['--help']);
   assert.equal(result.status, 0);
-  assert.match(result.stdout, /create-ai-native-app/);
+  assert.match(result.stdout, /create-ains-app/);
   assert.match(result.stdout, /--no-install/);
 });
 

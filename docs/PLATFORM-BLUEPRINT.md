@@ -631,7 +631,7 @@ PersistResult    { orderId, analysisRef, recordId, persistedAt }
 
 ## 10. 模板/参考应用说明与验收
 
-模板位于 [templates/base/](../templates/base/)，既作为可运行参考应用，也是 `create-ai-native-app` 复制的脚手架模板；用最少外部依赖演示蓝图核心闭环：
+模板位于 [templates/base/](../templates/base/)，既作为可运行参考应用，也是 `create-ains-app` 复制的脚手架模板；用最少外部依赖演示蓝图核心闭环：
 
 - **前端模板层**：Amis 从 `/api/pages/processes` 获取页面 JSON，渲染表单+列表；页面 JSON 内还嵌入了通过 `registerRenderer` 注册的自定义 React 组件 `process-state-summary`（实时状态汇总），验证「模板 + 受控代码扩展」在同一页面组合。
 - **前端整页扩展**：React 扩展页 `process-timeline` 展示任务重试和审计时间线。
@@ -693,7 +693,7 @@ templates/base/
     extensions/amis/ # registerRenderer 自定义组件 process-state-summary
   tests/            # 流程与 API 契约测试
   scripts/          # demo 启动 / E2E / UI 验证脚本
-packages/create-ai-native-app/  # 脚手架 CLI + 单测 + 生成冒烟
+packages/create-ains-app/  # 脚手架 CLI + 单测 + 生成冒烟
 docs/artifacts/     # 验收截图证据（docs/VERIFICATION.md）
 ```
 

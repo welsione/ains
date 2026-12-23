@@ -1,6 +1,6 @@
-# AI Native Scaffold
+# AINS
 
-一个**可生成、可运行、可验证**的 AI 原生应用开发脚手架：用 JSON 定义页面和流程，把业务代码限制在受控边界内，由平台统一维护流程状态。
+**AI Native Scaffold** — 一个**可生成、可运行、可验证**的 AI 原生应用开发脚手架：用 JSON 定义页面和流程，把业务代码限制在受控边界内，由平台统一维护流程状态。
 
 适合用来起步内部工具、B 端 SaaS、数据处理/Agent 流水线等「多页面 + 多服务 + 可追踪流程」的应用。
 
@@ -86,7 +86,7 @@ pnpm verify:core  # 不含浏览器
 - **Worker**：独立进程轮询任务，模拟 A 抓取 / B 分析 / C 落库；大对象写对象存储并只传引用；
 - **契约**：`templates/base/contracts/` 下有页面 JSON、流程定义、任务/事件/领域 Schema，以及逐字段注释的 `JSON-GUIDE.md`；
 - **质量门禁**：测试、E2E、UI E2E、模板 CI、生成项目 CI 都已接好；
-- **脚手架 CLI**：`packages/create-ai-native-app/`，无运行时依赖。
+- **脚手架 CLI**：`packages/create-ains-app/`（`create-ains-app`），无运行时依赖。
 
 ## 工作方式
 
@@ -157,7 +157,7 @@ A/B/C Worker（任意语言；只做单步业务并幂等回报）
 │   ├── tests/                      # 流程/API 契约测试
 │   ├── scripts/                    # demo / E2E / UI E2E
 │   └── .github/workflows/ci.yml    # 生成项目自带 CI
-├── packages/create-ai-native-app/  # 脚手架 CLI、测试、生成冒烟
+├── packages/create-ains-app/  # 脚手架 CLI、测试、生成冒烟
 ├── .github/workflows/ci.yml        # 仓库 CI
 └── package.json
 ```
@@ -186,4 +186,4 @@ A/B/C Worker（任意语言；只做单步业务并幂等回报）
 
 - [控制台与管理后台 UI/UX 通用设计规范 v2.6](docs/design/UIUX-design-universal.md)
 - [Ant Design 实现附录 v1.2](docs/design/antd-implementation.md)
-- 历史版本标签：`uiux-v2.4` … `uiux-v2.6`（旧仓库 URL 自动重定向到新仓库）
+- 历史版本标签：`uiux-v2.4` … `uiux-v2.6`（旧仓库 `design-guidelines` / `ai-native-scaffold` URL 自动重定向到新仓库）

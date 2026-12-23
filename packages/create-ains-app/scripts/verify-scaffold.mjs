@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '../../..');
-const cli = path.join(repoRoot, 'packages/create-ai-native-app/bin/create-ai-native-app.mjs');
-const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-native-scaffold-smoke-'));
+const cli = path.join(repoRoot, 'packages/create-ains-app/bin/create-ains-app.mjs');
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ains-scaffold-smoke-'));
 const target = path.join(tempRoot, 'scaffold-smoke');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 

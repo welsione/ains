@@ -1,8 +1,8 @@
-# 脚手架使用手册
+# AINS 脚手架使用手册
 
 配套蓝图：[PLATFORM-BLUEPRINT.md](PLATFORM-BLUEPRINT.md)
 参考实现：[templates/base](../templates/base/)
-CLI 源码：[packages/create-ai-native-app](../packages/create-ai-native-app/)
+CLI 源码：[packages/create-ains-app](../packages/create-ains-app/)
 
 ---
 
@@ -11,7 +11,7 @@ CLI 源码：[packages/create-ai-native-app](../packages/create-ai-native-app/)
 ```text
 仓库根目录（脚手架发行物）
 ├── templates/base/                 # 可运行模板：复制给每个新项目
-├── packages/create-ai-native-app/  # 生成 CLI + 单测 + 生成项目冒烟验证
+├── packages/create-ains-app/  # 生成 CLI + 单测 + 生成项目冒烟验证
 ├── docs/                           # 蓝图、规范、手册、验收、设计规范
 ├── .github/workflows/ci.yml        # 根仓库 CI
 └── package.json                    # pnpm create:app / demo / verify
@@ -35,7 +35,7 @@ pnpm demo                 # 运行模板参考应用：http://127.0.0.1:8787
 pnpm verify:template      # 模板全量验收（含 UI E2E）
 
 pnpm create:app ../my-app --title "My App"
-# 等价于 node packages/create-ai-native-app/bin/create-ai-native-app.mjs ../my-app --title "My App"
+# 等价于 node packages/create-ains-app/bin/create-ains-app.mjs ../my-app --title "My App"
 
 pnpm test:scaffold        # CLI 单元测试
 pnpm verify:scaffold      # 生成全新项目 -> 安装 -> typecheck/test/build/API+Worker E2E
@@ -67,7 +67,7 @@ pnpm verify:core      # 不含浏览器
 
 ## 3. 生成器行为
 
-`create-ai-native-app` 做四件事：
+`create-ains-app` 做四件事：
 
 1. 复制 `templates/base`，排除 `node_modules/`、`dist/`、`data/`、`artifacts/`、`.DS_Store`、`VERIFICATION.md`；
 2. 把 `package.json` 的 `name` 改为 `--name` 或目标目录名（转小写 kebab-case）；

@@ -1,5 +1,5 @@
 {
-  "name": "ai-native-scaffold",
+  "name": "ains",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,9 +14,9 @@
     "install:template": "pnpm --dir templates/base install --frozen-lockfile",
     "verify:template": "pnpm --dir templates/base verify",
     "verify:template:core": "pnpm --dir templates/base verify:core",
-    "test:scaffold": "node --test packages/create-ai-native-app/test/*.test.mjs",
-    "verify:scaffold": "node packages/create-ai-native-app/scripts/verify-scaffold.mjs",
+    "test:scaffold": "node --test packages/create-ains-app/test/*.test.mjs",
+    "verify:scaffold": "node packages/create-ains-app/scripts/verify-scaffold.mjs",
     "verify": "pnpm verify:template && pnpm test:scaffold && pnpm verify:scaffold",
-    "create:app": "node packages/create-ai-native-app/bin/create-ai-native-app.mjs"
+    "create:app": "node packages/create-ains-app/bin/create-ains-app.mjs"
   }
 }

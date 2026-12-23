@@ -3,7 +3,7 @@
 日期：2026-12-23（Asia/Shanghai）
 环境：macOS / Node v26.11.1 / pnpm 10.30.3 / 本地 Chromium（Playwright cache）
 
-仓库结构：`templates/base`（可运行模板/参考应用）、`packages/create-ai-native-app`（脚手架 CLI）、`docs/`（蓝图/规范/手册）。
+仓库结构：`templates/base`（可运行模板/参考应用）、`packages/create-ains-app`（脚手架 CLI）、`docs/`（蓝图/规范/手册）。
 
 ## 1. 模板验收
 
@@ -44,7 +44,7 @@ pnpm test:scaffold
 pnpm verify:scaffold
 ```
 
-流程：`create-ai-native-app` 生成全新的 `scaffold-smoke` 项目（`--no-install`）→ 在目标目录执行 `pnpm install --frozen-lockfile --prefer-offline` → `pnpm verify:core`（TypeScript + 12 单测 + 前端构建 + API/Worker E2E）。
+流程：`create-ains-app` 生成全新的 `scaffold-smoke` 项目（`--no-install`）→ 在目标目录执行 `pnpm install --frozen-lockfile --prefer-offline` → `pnpm verify:core`（TypeScript + 12 单测 + 前端构建 + API/Worker E2E）。
 
 实测退出码：`0`：
 

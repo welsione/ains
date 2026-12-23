@@ -22,11 +22,11 @@ const EXCLUDED = new Set([
 const TEMPLATE_TITLE = 'AI 原生交付平台 Demo';
 const IDENTITY_FILES = ['README.md', 'web/index.html', 'web/src/App.tsx'];
 
-export const USAGE = `create-ai-native-app — 从模板创建一个 AI 原生开发脚手架项目
+export const USAGE = `create-ains-app — 从模板创建一个 AINS 应用（AI 原生开发脚手架）
 
 用法:
   pnpm create:app <目标目录> [选项]
-  node packages/create-ai-native-app/bin/create-ai-native-app.mjs <目标目录> [选项]
+  node packages/create-ains-app/bin/create-ains-app.mjs <目标目录> [选项]
 
 选项:
   --name <包名>        package.json 的 name；默认取目标目录名（转小写 kebab-case）
