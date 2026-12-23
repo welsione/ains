@@ -1,0 +1,22 @@
+{
+  "name": "ai-native-scaffold",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI 原生应用开发脚手架：契约先行、JSON 页面与扩展、平台唯一流程状态机、可生成项目与自动化验收",
+  "packageManager": "pnpm@10.30.3",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "demo": "pnpm --dir templates/base demo",
+    "dev": "pnpm --dir templates/base dev",
+    "install:template": "pnpm --dir templates/base install --frozen-lockfile",
+    "verify:template": "pnpm --dir templates/base verify",
+    "verify:template:core": "pnpm --dir templates/base verify:core",
+    "test:scaffold": "node --test packages/create-ai-native-app/test/*.test.mjs",
+    "verify:scaffold": "node packages/create-ai-native-app/scripts/verify-scaffold.mjs",
+    "verify": "pnpm verify:template && pnpm test:scaffold && pnpm verify:scaffold",
+    "create:app": "node packages/create-ai-native-app/bin/create-ai-native-app.mjs"
+  }
+}

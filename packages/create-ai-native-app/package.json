@@ -1,0 +1,16 @@
+{
+  "name": "create-ai-native-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Create an AI-native app from the contract-first scaffold template",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "create-ai-native-app": "bin/create-ai-native-app.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

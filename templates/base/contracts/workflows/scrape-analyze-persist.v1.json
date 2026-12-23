@@ -1,0 +1,35 @@
+{
+  "id": "scrape-analyze-persist",
+  "version": 1,
+  "title": "抓取 → Agent 分析 → 业务落库",
+  "inputSchema": "workflow-input",
+  "steps": [
+    {
+      "id": "scrape",
+      "task": "scrape",
+      "title": "A · 抓取数据",
+      "outputSchema": "scrape-completed",
+      "timeoutMs": 5000,
+      "retry": { "maxAttempts": 2, "backoffMs": 100 },
+      "next": "analyze"
+    },
+    {
+      "id": "analyze",
+      "task": "analyze",
+      "title": "B · Agent 分析",
+      "outputSchema": "analyze-completed",
+      "timeoutMs": 5000,
+      "retry": { "maxAttempts": 2, "backoffMs": 100 },
+      "next": "persist"
+    },
+    {
+      "id": "persist",
+      "task": "persist",
+      "title": "C · 业务落库",
+      "outputSchema": "persist-result",
+      "timeoutMs": 5000,
+      "retry": { "maxAttempts": 1, "backoffMs": 0 },
+      "next": null
+    }
+  ]
+}

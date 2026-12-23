@@ -1,0 +1,45 @@
+{
+  "name": "ai-native-app-template",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Contract-first, JSON-driven low-code frontend + platform-owned durable workflow template",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,worker,web -c blue,green,magenta \"tsx server/src/server.ts\" \"tsx server/src/worker.ts\" \"vite --config web/vite.config.ts\"",
+    "demo": "bash scripts/demo.sh",
+    "start": "tsx server/src/server.ts",
+    "worker": "tsx server/src/worker.ts",
+    "build:web": "vite build --config web/vite.config.ts",
+    "preview:web": "vite preview --config web/vite.config.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "e2e": "bash scripts/e2e.sh",
+    "ui:e2e": "bash scripts/ui-e2e.sh",
+    "verify:core": "tsc --noEmit && node --import tsx --test tests/*.test.ts && vite build --config web/vite.config.ts && bash scripts/e2e.sh",
+    "verify": "tsc --noEmit && node --import tsx --test tests/*.test.ts && vite build --config web/vite.config.ts && bash scripts/e2e.sh && bash scripts/ui-e2e.sh"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.0",
+    "@fastify/static": "^8.0.0",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "amis": "6.13.0",
+    "fastify": "5.12.10",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "concurrently": "^9.1.0",
+    "playwright-core": "^1.66.1",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vite": "8.4.5"
+  }
+}

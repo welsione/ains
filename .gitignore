@@ -3,3 +3,11 @@
 .env.*
 /UIUX-test/
 /archive/
+
+node_modules/
+/templates/base/node_modules/
+/templates/base/dist/
+/templates/base/data/
+/templates/base/artifacts/
+coverage/
+*.log
