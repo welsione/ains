@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Contract-first, JSON-driven low-code frontend + platform-owned durable workflow template",
+  "packageManager": "pnpm@10.30.3",
   "engines": {
     "node": ">=24"
   },
