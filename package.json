@@ -31,7 +31,7 @@
     "test:codegen": "node --import tsx --test tests/codegen/*.test.ts",
     "test:module": "node foundation/development/checks/module-test-runner.mjs",
     "test:s01": "node --import tsx tools/flash/S01.probe.mjs",
-    "test:console:ui": "pnpm generate:contracts && node tests/e2e/console-check.mjs . source",
+    "test:console:ui": "pnpm generate:contracts && node tests/e2e/console-check.mjs . source && node tests/e2e/console-management-check.mjs .",
     "test:console:load": "pnpm generate:contracts && node --import tsx tests/performance/console-load.mjs",
     "test:console": "pnpm generate:contracts && node --import tsx --test tests/integration/console*.test.ts",
     "test:integration": "node foundation/development/generators/contracts-cli.mjs generate && node --import tsx --test tests/integration/*.test.ts",

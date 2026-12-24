@@ -26,6 +26,8 @@ let token = '', data, detail, selected, page = 0, pending, taskPage;
 let metricsData, metricsWindow = '15m';
 let filters = emptyFilters();
 let trail = [];
+let session;
+let mState = { action: '', targetId: '', reason: '', preview: null, previewIdempotencyKey: '', result: null, error: null, busy: false, commands: [], audit: [], commandsError: null };
 
 function el(tag, cls, ...children) {
   const node = document.createElement(tag);
@@ -425,6 +427,7 @@ function content() {
     case 4: items = capabilityPage(); break;
     case 5: items = workflowPage(); break;
     case 6: items = [panel('流程实例', runs(false), muted(limit(data.processes))), taskPanel()]; break;
+    case 7: items = managementContent(); break;
   }
   return [...back(), ...items];
 }
@@ -457,10 +460,12 @@ function go(index, keepTrail = false) {
   if (index === 6) taskPage = undefined;
   render(true);
   if ((index === 0 || index === 6) && token) refresh(true);
+  if (index === 7 && token) loadManagement();
 }
 function logout(message = '') {
   pending?.abort();
   pending = data = selected = detail = taskPage = metricsData = undefined;
+  session = undefined; mState = { action: '', targetId: '', reason: '', preview: null, previewIdempotencyKey: '', result: null, error: null, busy: false, commands: [], audit: [], commandsError: null };
   page = 0;
   metricsWindow = '15m';
   filters = emptyFilters();
@@ -485,6 +490,7 @@ async function refresh(force = false) {
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(8000)]);
   try {
     const snapshot = await apiGet('snapshot', signal);
+    const sessionView = await apiGet('session', signal);
     const run = id ? await apiGet('processes/' + encodeURIComponent(id), signal) : undefined;
     const taskResult = !id && page === 6 ? await apiGet('tasks' + taskParams(), signal) : undefined;
     const metricsResult = !id && page === 0
@@ -492,6 +498,7 @@ async function refresh(force = false) {
     if (pending !== request) return;
     const initial = !data;
     data = snapshot;
+    applySession(sessionView);
     if (selected === id) detail = run;
     if (taskResult) taskPage = taskResult;
     if (metricsResult) metricsData = metricsResult;
@@ -513,11 +520,18 @@ async function refresh(force = false) {
     if (pending === request) pending = undefined;
   }
 }
-pages.forEach((name, i) => {
-  const item = button(name, () => go(i), 'nav');
-  item.prepend(icon(i));
-  $('nav').append(item);
-});
+function renderNav() {
+  const nav = $('nav');
+  const current = page;
+  nav.replaceChildren();
+  pages.forEach((name, i) => {
+    const item = button(name, () => go(i), 'nav');
+    if (i < icons.length) item.prepend(icon(i));
+    if (i === current) item.setAttribute('aria-current', 'page');
+    nav.append(item);
+  });
+}
+renderNav();
 $('form').onsubmit = event => {
   event.preventDefault();
   token = $('#token').value.trim();
@@ -530,3 +544,167 @@ $('#refresh').onclick = () => refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 window.addEventListener('pagehide', () => logout());
+
+
+function applySession(view) {
+  const hadManagement = pages.length > 7;
+  session = view;
+  const canManage = Boolean(view && view.mode === 'management' && view.canManage);
+  if (canManage) pages[7] = '管理操作';
+  else if (hadManagement) {
+    pages.length = 7;
+    if (page === 7) page = 0;
+  }
+  if (canManage !== hadManagement) renderNav();
+  if (view && view.actions && !mState.action && view.actions.length) {
+    mState.action = view.actions[0].action;
+  }
+}
+
+async function mgmtFetch(route, method = 'GET', body) {
+  const response = await fetch('./api/v1/' + route, {
+    method,
+    headers: {
+      Authorization: 'Bearer ' + token,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(payload.code || ('HTTP ' + response.status));
+    error.code = payload.code;
+    throw error;
+  }
+  return payload;
+}
+
+async function loadManagement() {
+  if (!session || session.mode !== 'management') return;
+  const permissions = session.principal?.permissions ?? [];
+  try {
+    const jobs = [];
+    if (permissions.includes('command.read')) jobs.push(mgmtFetch('commands?limit=20').then(r => { mState.commands = r.items || []; }));
+    if (permissions.includes('audit.read')) jobs.push(mgmtFetch('audit?limit=20').then(r => { mState.audit = r.items || []; }));
+    await Promise.all(jobs);
+    mState.commandsError = null;
+  } catch (error) {
+    mState.commandsError = error.message || '读取管理数据失败';
+  }
+  if (page === 7) render();
+}
+
+function selectedActionView() {
+  return (session?.actions || []).find(item => item.action === mState.action) || null;
+}
+
+async function previewManagement() {
+  const descriptor = selectedActionView();
+  if (!descriptor || mState.busy) return;
+  mState.busy = true;
+  mState.error = null;
+  mState.result = null;
+  mState.preview = null;
+  render();
+  try {
+    const preview = await mgmtFetch('commands/preview', 'POST', {
+      action: descriptor.action,
+      targetType: descriptor.targetType,
+      targetId: mState.targetId.trim(),
+      ...(mState.reason.trim() ? { reason: mState.reason.trim() } : {}),
+    });
+    mState.preview = preview;
+    mState.previewIdempotencyKey = 'console-ui-' + preview.previewId;
+  } catch (error) {
+    mState.error = error.code ? error.code + '：' + error.message : String(error.message || error);
+  } finally {
+    mState.busy = false;
+    render();
+  }
+}
+
+async function confirmManagement() {
+  if (!mState.preview || mState.busy) return;
+  mState.busy = true;
+  mState.error = null;
+  render();
+  try {
+    const result = await mgmtFetch('commands', 'POST', {
+      previewId: mState.preview.previewId,
+      idempotencyKey: mState.previewIdempotencyKey,
+      ...(mState.reason.trim() ? { reason: mState.reason.trim() } : {}),
+    });
+    mState.result = result;
+    mState.preview = null;
+    await loadManagement();
+  } catch (error) {
+    mState.error = error.code ? error.code + '：' + error.message : String(error.message || error);
+    if (error.code === 'PREVIEW_STALE') mState.preview = null;
+  } finally {
+    mState.busy = false;
+    if (page === 7) render();
+  }
+}
+
+function managementContent() {
+  if (!session || session.mode !== 'management' || !session.canManage) {
+    return [panel('管理操作', empty('当前身份为只读，或未接入受控管理服务。'))];
+  }
+  const actions = session.actions || [];
+  const descriptor = selectedActionView();
+  const form = [];
+  const select = el('select');
+  select.setAttribute('aria-label', '管理动作');
+  actions.forEach(action => {
+    const option = el('option', '', action.label + '（' + action.targetType + '）');
+    option.value = action.action;
+    if (action.action === mState.action) option.selected = true;
+    select.append(option);
+  });
+  select.onchange = () => {
+    mState.action = select.value;
+    mState.preview = null;
+    mState.result = null;
+    mState.error = null;
+    render();
+  };
+  const target = el('input');
+  target.value = mState.targetId;
+  target.placeholder = descriptor ? '目标 ' + descriptor.targetType + ' 标识' : '目标标识';
+  target.setAttribute('aria-label', '目标对象');
+  target.oninput = () => { mState.targetId = target.value; };
+  const reason = el('textarea');
+  reason.value = mState.reason;
+  reason.placeholder = '填写操作原因（写入审计）';
+  reason.setAttribute('aria-label', '操作原因');
+  reason.oninput = () => { mState.reason = reason.value; };
+  const previewButton = button(mState.busy ? '读取影响中…' : '预览影响', previewManagement, 'primary');
+  previewButton.disabled = mState.busy || !descriptor;
+  form.push(el('div', 'filters', el('label', '', '动作', select), el('label', '', '目标', target), el('label', '', '原因', reason), previewButton));
+  const panels = [panel('受控管理', el('div', '', ...form))];
+  if (mState.error) panels.push(panel('错误', el('p', 'error', mState.error)));
+  if (mState.result) {
+    panels.push(panel('命令结果', el('div', '',
+      el('p', '', '命令 ' + mState.result.commandId + ' · 状态 ' + mState.result.status + (mState.result.duplicate ? ' · 幂等重放' : '')),
+      muted('修订号 ' + (mState.result.revision ?? '—') + ' · 审计 ' + (mState.result.auditEventId ?? '—')))));
+  }
+  if (mState.preview) {
+    const preview = mState.preview;
+    const blockers = preview.blockers || [];
+    panels.push(panel('操作影响预览', el('div', '',
+      el('p', '', preview.summary?.description || preview.action),
+      muted('预览修订号 ' + preview.revision + ' · ' + (preview.allowed ? '可以提交' : '存在阻塞项')),
+      blockers.length ? el('ul', '', ...blockers.map(item => el('li', '', item.code + '：' + item.message))) : empty('没有阻塞项'),
+      el('div', '', button('确认提交', confirmManagement, 'primary'), button('取消', () => { mState.preview = null; render(); })))));
+  }
+  if (mState.commandsError) panels.push(panel('命令记录', el('p', 'error', mState.commandsError)));
+  else if ((session.principal?.permissions ?? []).includes('command.read')) {
+    panels.push(panel('最近命令', table(['命令', '动作', '对象', '状态', '操作人', '原因', '时间'],
+      mState.commands.map(command => [code(command.commandId), command.action, command.targetId, badge(command.status), command.actor, command.reason ?? '—', date(command.updatedAt)]))));
+  }
+  if ((session.principal?.permissions ?? []).includes('audit.read')) {
+    panels.push(panel('审计记录', table(['类型', '操作人', '对象', '原因', '时间'],
+      mState.audit.map(event => [event.type, event.actor, (event.targetType ?? '') + ' ' + (event.targetId ?? ''), event.reason ?? '—', date(event.occurredAt)]))));
+  }
+  return panels;
+}

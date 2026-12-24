@@ -73,6 +73,7 @@ export interface ConsoleSessionView {
     scope: ConsoleScope;
   };
   canManage: boolean;
+  actions?: ConsoleActionDescriptor[];
 }
 
 export interface ConsoleActionDescriptor {

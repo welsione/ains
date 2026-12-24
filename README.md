@@ -74,7 +74,7 @@ AINS_CONSOLE_ENABLED=true pnpm dev
 
 ![AINS Console 总览，展示已装配模块、在线服务、Worker 和最近执行的流程](docs/artifacts/console-overview.png)
 
-控制台仅监听本机地址，请勿直接暴露到公网。当前交付范围见[控制台实施记录](docs/ai/CONSOLE.md)。
+控制台仅监听本机地址，请勿直接暴露到公网。需要受控管理时可设置 `AINS_CONSOLE_MODE=management` 并提供 `AINS_CONSOLE_IDENTITIES_FILE` 指向本机身份文件；没有合法身份文件和命令服务时管理模式会启动失败，原查看令牌仍保持只读。部署/观测适配器由宿主注入，开发命令默认关闭且生产禁止源码写入。当前交付范围与配置见[控制台实施记录](docs/ai/CONSOLE.md)。
 
 ## 服务与工作流
 

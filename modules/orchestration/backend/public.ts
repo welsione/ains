@@ -73,6 +73,8 @@ export type {
   ChangeAction,
   PolicyManagementOptions,
 } from './management.js';
+export { ConsoleCommandService } from './console-commands.js';
+export type { ConsoleCommandServiceOptions } from './console-commands.js';
 export { RuntimePolicies } from './policies.js';
 export type {
   LifecycleRecord,

@@ -148,6 +148,14 @@ function main() {
     throw new Error('请输入小写短横线模块 ID，例如 customer');
   }
   const config = loadProjectConfig(root);
+  if (command === 'plan') {
+    if (args.length && (args.length !== 2 || args[0] !== '--title')) throw new Error('用法: pnpm create:module plan <id> [--title 名称]');
+    const title = (args[1] ?? id).trim();
+    if (!title || title.length > 64 || /[\r\n<>]/.test(title)) throw new Error('模块名称无效');
+    const runtime = config.moduleRoots.includes('vendor/ains/modules') ? 'vendor/ains/foundation/runtime' : 'foundation/runtime';
+    console.log(json({ moduleId: id, title, files: Object.keys(sourceFiles(runtime, title)) }));
+    return;
+  }
   if (command === 'create') return create(config);
   const module = validateModuleSelection(config).modules.find(m => m.id === id);
   if (!module) throw new Error('模块未启用: ' + id);

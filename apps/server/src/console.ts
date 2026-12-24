@@ -1,6 +1,20 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { listenConsole, type ConsoleServerOptions } from '../../../foundation/console/backend/server.js';
+import {
+  listenConsole,
+  type ConsoleDevTools,
+  type ConsoleServerOptions,
+} from '../../../foundation/console/backend/server.js';
+import type {
+  DevCommandPreview,
+  DevCommandResult,
+  EngineeringCheckResult,
+} from '../../../foundation/console/contracts/adapters.js';
+import {
+  ConsoleCommandService,
+} from '../../../modules/orchestration/backend/public.js';
 import type {
   AttemptMetrics, ConsoleQueries, Metrics, MetricsQuery, MetricsResult, QueueMetrics,
   Snapshot, TaskQuery, WorkflowMetrics,
@@ -343,6 +357,103 @@ function snapshot(
   };
 }
 
+
+function engineeringChecksFor(root: RootApp): EngineeringCheckResult[] {
+  const items: EngineeringCheckResult[] = [];
+  const emptyModules = root.assets.modules
+    .filter((module) => !module.entries || Object.keys(module.entries).length === 0)
+    .map((module) => module.id);
+  items.push({
+    name: 'module-manifest',
+    status: emptyModules.length > 0 ? 'FAIL' : 'PASS',
+    summary:
+      emptyModules.length > 0
+        ? `有 ${emptyModules.length} 个模块缺少入口`
+        : `${root.assets.modules.length} 个模块入口完整`,
+    ...(emptyModules.length > 0 ? { details: { modules: emptyModules } } : {}),
+  });
+  const missing: string[] = [];
+  let references = 0;
+  for (const definition of root.registry.list()) {
+    for (const step of definition.steps) {
+      if (!('use' in step)) continue;
+      references += 1;
+      if (!root.capabilities.has(step.use)) {
+        missing.push(`${definition.id}@${definition.version}/${step.id} -> ${step.use}`);
+      }
+    }
+  }
+  items.push({
+    name: 'capability-references',
+    status: missing.length > 0 ? 'FAIL' : 'PASS',
+    summary:
+      missing.length > 0
+        ? `${missing.length} 个流程步骤引用了未注册的能力版本`
+        : `${references} 个能力步骤都能解析到已注册版本`,
+    ...(missing.length > 0 ? { details: { missing } } : {}),
+  });
+  const capabilities = root.capabilities.list().length;
+  items.push({
+    name: 'capability-catalog',
+    status: capabilities > 0 ? 'PASS' : 'WARN',
+    summary:
+      capabilities > 0
+        ? `${capabilities} 个能力版本可检索`
+        : '应用尚未声明能力（空白工程属预期）',
+  });
+  return items;
+}
+
+function moduleCliPath(rootDir: string): string {
+  const candidates = [
+    path.join(rootDir, 'foundation/development/generators/module-cli.mjs'),
+    path.join(rootDir, 'vendor/ains/foundation/development/generators/module-cli.mjs'),
+  ];
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!found) throw new Error('module generator is unavailable');
+  return found;
+}
+
+function devToolsFor(root: RootApp): ConsoleDevTools {
+  const rootDir = root.assets.rootDir;
+  const plan = (moduleId: string): string[] => {
+    const cli = moduleCliPath(rootDir);
+    const result = spawnSync(process.execPath, [cli, 'plan', moduleId], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    if (result.status !== 0) throw new Error('module plan failed');
+    const line = result.stdout.trim().split('\n').filter(Boolean).at(-1) ?? '';
+    const parsed = JSON.parse(line) as { files?: unknown };
+    return Array.isArray(parsed.files)
+      ? parsed.files.filter((item): item is string => typeof item === 'string')
+      : [];
+  };
+  return {
+    enabled: true,
+    sourceWrite: true,
+    planCreateModule(moduleId) {
+      return plan(moduleId);
+    },
+    createModule(moduleId, title) {
+      const cli = moduleCliPath(rootDir);
+      const files = plan(moduleId);
+      const argv = [cli, 'create', moduleId, ...(title ? ['--title', title] : [])];
+      const result = spawnSync(process.execPath, argv, {
+        cwd: rootDir,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      return {
+        created: result.status === 0,
+        files: result.status === 0 ? files : [],
+        message: result.status === 0 ? '模块已创建并重新生成契约' : '模块创建失败',
+      };
+    },
+  };
+}
+
 export interface ConsoleOptions extends Omit<ConsoleServerOptions, 'onClose' | 'storage'> {
   dbTimeoutMs?: number;
 }
@@ -376,6 +487,22 @@ export function startConsole(
     readOnly = undefined;
   };
   const { dbTimeoutMs: _dbTimeoutMs, ...serverOptions } = options;
+  const commands =
+    options.commands ??
+    new ConsoleCommandService({
+      db: root.db,
+      environment: env.AINS_ENVIRONMENT ?? 'local',
+      now: clock,
+      scope,
+      policies: root.policies,
+      management: root.management,
+      runtime: root.runtime,
+      deploymentAdapters: options.deployments,
+    });
+  const engineeringChecks = options.engineeringChecks ?? (() => engineeringChecksFor(root));
+  const devTools =
+    options.devTools ??
+    (env.AINS_CONSOLE_DEV_TOOLS === 'true' ? devToolsFor(root) : undefined);
   const queries: ConsoleQueries = {
     snapshot: () => snapshot(root, getDb(), scope, clock()),
     process: id => readProcessObservation(getDb(), scope, id),
@@ -396,6 +523,10 @@ export function startConsole(
   };
   return listenConsole(root.assets.rootDir, env, queries, {
     ...serverOptions,
+    scope,
+    commands,
+    engineeringChecks,
+    devTools,
     storage: root.dbPath === ':memory:' ? 'shared-memory' : 'readonly',
   });
 }
