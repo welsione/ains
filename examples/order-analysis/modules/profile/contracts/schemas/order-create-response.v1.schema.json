@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/profile/order-create-response.v1.json",
+  "title": "OrderCreateResponseV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "order",
+    "idempotent"
+  ],
+  "properties": {
+    "order": {
+      "$ref": "https://ains.local/contracts/profile/order-view.v1.json"
+    },
+    "idempotent": {
+      "type": "boolean"
+    }
+  }
+}

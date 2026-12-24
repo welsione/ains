@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AINS Console · 应用控制台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./console.css">
+  <script type="module" src="./console.js"></script>
+</head>
+<body>
+  <section id="login">
+    <form autocomplete="off">
+      <div class="brand"><i></i>AINS Console</div>
+      <h1>连接本地应用</h1>
+      <p>使用启动日志中指定文件的令牌，或部署时配置的令牌。仅本标签页有效。</p>
+      <label for="token">访问令牌</label>
+      <input id="token" type="password" required maxlength="256" autocomplete="off" autofocus>
+      <button>进入控制台</button>
+      <div id="error" role="alert"></div>
+    </form>
+  </section>
+  <div hidden id="workspace">
+    <aside>
+      <div class="brand"><i></i>AINS Console</div>
+      <nav aria-label="应用控制台"></nav>
+      <small>本机 · 只读模式</small>
+    </aside>
+    <main>
+      <header>
+        <strong id="scope"></strong>
+        <span class="pill">只读</span>
+        <span id="time"></span>
+        <button id="refresh">刷新</button>
+        <button id="logout">退出</button>
+      </header>
+      <div class="content">
+        <div id="warning" role="alert"></div>
+        <h1 id="title" tabindex="-1"></h1>
+        <div id="view"></div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

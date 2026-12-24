@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/task-status.v1.json",
+  "title": "TaskStatusV1",
+  "type": "string",
+  "enum": [
+    "QUEUED",
+    "LEASED",
+    "SUCCEEDED",
+    "FAILED",
+    "TIMED_OUT",
+    "CANCELLED"
+  ]
+}

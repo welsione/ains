@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/workflow-management-step-view.v1.json",
+  "title": "WorkflowManagementStepViewV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "title",
+    "serviceId",
+    "serviceTitle",
+    "serviceStatus",
+    "capabilityRef",
+    "capabilityTitle",
+    "taskType",
+    "next"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "serviceId": {
+      "type": "string"
+    },
+    "serviceTitle": {
+      "type": "string"
+    },
+    "serviceStatus": {
+      "$ref": "https://ains.local/contracts/governance/service-status.v1.json"
+    },
+    "capabilityRef": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "capabilityTitle": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "taskType": {
+      "type": "string"
+    },
+    "timeoutMs": {
+      "type": "integer"
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxAttempts": {
+          "type": "integer"
+        },
+        "backoffMs": {
+          "type": "integer"
+        }
+      }
+    },
+    "next": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

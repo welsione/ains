@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/process-status.v1.json",
+  "title": "ProcessStatusV1",
+  "type": "string",
+  "enum": [
+    "RUNNING",
+    "COMPLETED",
+    "FAILED",
+    "CANCELLED"
+  ]
+}

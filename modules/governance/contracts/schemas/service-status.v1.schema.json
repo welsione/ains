@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/governance/service-status.v1.json",
+  "title": "ServiceStatusV1",
+  "type": "string",
+  "enum": [
+    "ONLINE",
+    "PARTIAL",
+    "OFFLINE"
+  ]
+}

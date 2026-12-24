@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/governance/service-node-view.v1.json",
+  "title": "ServiceNodeViewV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "serviceId",
+    "title",
+    "description",
+    "status",
+    "onlineCapabilityCount",
+    "capabilityCount",
+    "workerCount",
+    "activeTasks",
+    "lastSeenAt",
+    "capabilities"
+  ],
+  "properties": {
+    "serviceId": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "status": {
+      "$ref": "https://ains.local/contracts/governance/service-status.v1.json"
+    },
+    "onlineCapabilityCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "capabilityCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "workerCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "activeTasks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lastSeenAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/governance/service-capability-view.v1.json"
+      }
+    }
+  }
+}

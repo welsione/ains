@@ -1,0 +1,75 @@
+{
+  "format": 1,
+  "name": "ains-application-template",
+  "files": [
+    ".env.example",
+    ".github/workflows/ci.yml",
+    ".gitignore",
+    "README.md",
+    "ains.config.json",
+    "apps/server/src/main.ts",
+    "apps/web/index.html",
+    "apps/web/public/config.js",
+    "apps/web/src/App.tsx",
+    "apps/web/src/main.tsx",
+    "apps/web/vite.config.ts",
+    "apps/worker/src/main.ts",
+    "package.json",
+    "pnpm-lock.yaml",
+    "scripts/demo.sh",
+    "tests/api.test.ts",
+    "tests/e2e/e2e-check.mjs",
+    "tests/e2e/run-e2e.mjs",
+    "tests/e2e/run-ui.mjs",
+    "tests/e2e/ui-check.mjs",
+    "tsconfig.base.json",
+    "tsconfig.server.json",
+    "tsconfig.test.json",
+    "tsconfig.web.json",
+    "tsconfig.worker.json"
+  ],
+  "runtimePaths": [
+    "node_modules",
+    "dist",
+    "data",
+    "artifacts",
+    ".ains",
+    ".git",
+    "coverage",
+    "logs",
+    "tmp",
+    ".cache",
+    "playwright-report"
+  ],
+  "identity": {
+    "packageDescription": "{{title}} \u2014 AI \u539f\u751f\u5f00\u53d1\u811a\u624b\u67b6\u5e94\u7528\uff08contract-first template)",
+    "files": [
+      {
+        "path": "README.md",
+        "kind": "markdown-heading"
+      },
+      {
+        "path": "apps/web/index.html",
+        "kind": "html-title"
+      },
+      {
+        "path": "apps/web/src/App.tsx",
+        "kind": "jsx-element-text",
+        "tag": "strong"
+      }
+    ]
+  },
+  "delivery": {
+    "localKit": true,
+    "exampleModulesRoot": "examples/order-analysis/modules",
+    "modules": [
+      "orders",
+      "profile"
+    ]
+  },
+  "noExamples": [
+    "tests/api.test.ts",
+    "tests/e2e/e2e-check.mjs",
+    "tests/e2e/ui-check.mjs"
+  ]
+}

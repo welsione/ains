@@ -1,0 +1,39 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ],
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "../../tests/**/*.ts",
+    "../../modules/**/tests/**/*.ts",
+    "../../examples/**/modules/**/tests/**/*.ts",
+    "../../foundation/runtime/core/**/*.ts",
+    "../../foundation/runtime/contracts/**/*.ts",
+    "../../foundation/runtime/server/**/*.ts",
+    "../../foundation/runtime/worker/**/*.ts",
+    "../../modules/**/backend/**/*.ts",
+    "../../modules/**/contracts/**/*.ts",
+    "../../modules/**/database/**/*.ts",
+    "../../examples/**/modules/**/backend/**/*.ts",
+    "../../examples/**/modules/**/contracts/**/*.ts",
+    "../../examples/**/modules/**/workers/**/*.ts",
+    "../../examples/**/modules/**/database/**/*.ts",
+    "../../apps/server/**/*.ts",
+    "../../apps/worker/**/*.ts",
+    "../../foundation/runtime/web/**/*.ts",
+    "../../.ains/generated/modules/**/*.ts",
+    "../../apps/web/**/*.ts",
+    "../../apps/web/**/*.tsx"
+  ],
+  "exclude": [
+    "../../tests/architecture/fixtures/**"
+  ]
+}

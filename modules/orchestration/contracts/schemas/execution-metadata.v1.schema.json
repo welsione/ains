@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/execution-metadata.v1.json",
+  "title": "ExecutionMetadataV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "implementationVersion",
+    "configVersion"
+  ],
+  "properties": {
+    "implementationVersion": {
+      "type": "string"
+    },
+    "configVersion": {
+      "type": "string"
+    },
+    "modelVersion": {
+      "type": "string"
+    },
+    "promptVersion": {
+      "type": "string"
+    }
+  }
+}

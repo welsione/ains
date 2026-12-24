@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/process-summary.v1.json",
+  "title": "ProcessSummaryV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "processId",
+    "tenantId",
+    "appId",
+    "workflowId",
+    "workflowVersion",
+    "businessKey",
+    "state",
+    "currentStep",
+    "createdAt",
+    "updatedAt",
+    "errorCode",
+    "errorMessage",
+    "traceId"
+  ],
+  "properties": {
+    "processId": {
+      "type": "string"
+    },
+    "tenantId": {
+      "type": "string"
+    },
+    "appId": {
+      "type": "string"
+    },
+    "workflowId": {
+      "type": "string"
+    },
+    "workflowVersion": {
+      "type": "integer"
+    },
+    "businessKey": {
+      "type": "string"
+    },
+    "orderId": {
+      "type": "string"
+    },
+    "sourceHost": {
+      "type": "string"
+    },
+    "state": {
+      "$ref": "https://ains.local/contracts/orchestration/process-status.v1.json"
+    },
+    "currentStep": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "updatedAt": {
+      "type": "string"
+    },
+    "updatedLabel": {
+      "type": "string"
+    },
+    "errorCode": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "errorMessage": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "traceId": {
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/usage-metadata.v1.json",
+  "title": "UsageMetadataV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "modelTokens": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

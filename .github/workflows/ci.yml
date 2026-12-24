@@ -14,7 +14,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: templates/base/pnpm-lock.yaml
-      - run: pnpm --dir templates/base install --frozen-lockfile
-      - run: pnpm --dir templates/base exec playwright-core install --with-deps chromium
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps chromium
       - run: pnpm verify

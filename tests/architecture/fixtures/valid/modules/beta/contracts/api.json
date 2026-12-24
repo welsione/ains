@@ -1,0 +1,8 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/beta"
+    }
+  ]
+}

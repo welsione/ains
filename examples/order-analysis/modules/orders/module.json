@@ -1,0 +1,8 @@
+{
+  "id": "orders",
+  "requires": [],
+  "entries": {
+    "frontend": "./frontend/public.ts",
+    "workers": "./workers/public.ts"
+  }
+}

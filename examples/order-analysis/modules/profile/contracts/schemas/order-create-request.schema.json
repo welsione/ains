@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://demo.local/schemas/order-create-request.json",
+  "title": "OrderCreateRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "shippingAddress"],
+  "properties": {
+    "orderId": { "type": "string", "minLength": 1 },
+    "shippingAddress": { "type": "string", "minLength": 1, "maxLength": 200 }
+  }
+}

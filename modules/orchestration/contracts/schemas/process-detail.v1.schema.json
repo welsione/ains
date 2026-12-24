@@ -1,0 +1,185 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/process-detail.v1.json",
+  "title": "ProcessDetailV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "process",
+    "workflow",
+    "tasks",
+    "events"
+  ],
+  "properties": {
+    "process": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "processId",
+        "tenantId",
+        "appId",
+        "workflowId",
+        "workflowVersion",
+        "businessKey",
+        "state",
+        "currentStep",
+        "createdAt",
+        "updatedAt",
+        "updatedLabel",
+        "errorCode",
+        "errorMessage",
+        "traceId",
+        "input",
+        "output",
+        "resolved"
+      ],
+      "properties": {
+        "processId": {
+          "type": "string"
+        },
+        "tenantId": {
+          "type": "string"
+        },
+        "appId": {
+          "type": "string"
+        },
+        "workflowId": {
+          "type": "string"
+        },
+        "workflowVersion": {
+          "type": "integer"
+        },
+        "businessKey": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "sourceHost": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "https://ains.local/contracts/orchestration/process-status.v1.json"
+        },
+        "currentStep": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "updatedLabel": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errorMessage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "traceId": {
+          "type": "string"
+        },
+        "input": {
+          "type": "object"
+        },
+        "output": {},
+        "resolved": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "definitionDigest": {
+              "type": "string"
+            },
+            "resolvedAt": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "$ref": "https://ains.local/contracts/orchestration/resolved-capability.v1.json"
+              }
+            }
+          },
+          "required": [
+            "definitionDigest",
+            "resolvedAt",
+            "capabilities"
+          ]
+        }
+      }
+    },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "definition"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "definition": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "version",
+            "inputSchema",
+            "steps"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "inputSchema": {
+              "type": "string"
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "https://ains.local/contracts/orchestration/workflow-step-definition.v1.json"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/orchestration/task-view.v1.json"
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/orchestration/event-view.v1.json"
+      }
+    }
+  }
+}

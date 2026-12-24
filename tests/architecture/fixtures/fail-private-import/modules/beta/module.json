@@ -1,0 +1,6 @@
+{
+  "id": "beta",
+  "entries": {
+    "backend": "./backend/public.ts"
+  }
+}

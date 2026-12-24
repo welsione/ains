@@ -1,0 +1,118 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/governance/service-capability-view.v1.json",
+  "title": "ServiceCapabilityViewV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ref",
+    "key",
+    "version",
+    "title",
+    "description",
+    "status",
+    "online",
+    "inputFieldCount",
+    "outputFieldCount",
+    "effects",
+    "permissions",
+    "runtime"
+  ],
+  "properties": {
+    "ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "title": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ACTIVE",
+        "DEPRECATED"
+      ]
+    },
+    "online": {
+      "type": "boolean"
+    },
+    "inputFieldCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "outputFieldCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "effects": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "idempotency"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "READ_ONLY",
+            "LOCAL_WRITE",
+            "EXTERNAL_WRITE"
+          ]
+        },
+        "idempotency": {
+          "type": "string"
+        }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "modelTokens": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "implementationVersion",
+        "configVersion"
+      ],
+      "properties": {
+        "implementationVersion": {
+          "type": "string"
+        },
+        "configVersion": {
+          "type": "string"
+        },
+        "modelVersion": {
+          "type": "string"
+        },
+        "promptVersion": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

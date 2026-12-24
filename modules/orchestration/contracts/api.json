@@ -1,0 +1,40 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/resources"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflows"
+    },
+    {
+      "method": "GET",
+      "path": "/api/processes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/processes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/processes/:id"
+    },
+    {
+      "method": "POST",
+      "path": "/api/processes/:id/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/poll"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/:taskId/report"
+    },
+    {
+      "method": "GET",
+      "path": "/api/debug/queue"
+    }
+  ]
+}

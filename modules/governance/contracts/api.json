@@ -1,0 +1,12 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/service-nodes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/catalog"
+    }
+  ]
+}

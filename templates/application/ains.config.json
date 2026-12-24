@@ -1,0 +1,8 @@
+{
+  "appId": "ains-app",
+  "moduleRoots": ["modules", "vendor/ains/modules"],
+  "modules": ["governance", "orchestration", "orders", "profile"],
+  "baseSchemaDirs": ["vendor/ains/foundation/runtime/contracts/schemas"],
+  "generatedDir": ".ains/generated",
+  "manifestDir": ".ains/manifests"
+}

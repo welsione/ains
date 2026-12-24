@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/workflow-management-item.v1.json",
+  "title": "WorkflowManagementItemV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ref",
+    "id",
+    "version",
+    "title",
+    "lifecycle",
+    "inputSchema",
+    "services",
+    "steps",
+    "instances"
+  ],
+  "properties": {
+    "ref": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer"
+    },
+    "title": {
+      "type": "string"
+    },
+    "lifecycle": {
+      "type": "string",
+      "enum": [
+        "CURRENT",
+        "HISTORY"
+      ]
+    },
+    "inputSchema": {
+      "type": "string"
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/orchestration/workflow-service-view.v1.json"
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/orchestration/workflow-management-step-view.v1.json"
+      }
+    },
+    "instances": {
+      "$ref": "https://ains.local/contracts/orchestration/workflow-instance-summary.v1.json"
+    }
+  }
+}

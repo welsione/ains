@@ -1,0 +1,196 @@
+{
+  "generatedAt": "2026-12-23T15:41:42.539Z",
+  "scope": {
+    "tenantId": "r0-tenant",
+    "appId": "r0-app",
+    "userId": "r0-user"
+  },
+  "processes": [
+    {
+      "businessKey": "R0-DONE-1",
+      "processId": "9f5bd414-b4cf-43a3-bc33-af1b3939e812",
+      "workflowId": "scrape-analyze-persist",
+      "workflowVersion": 2,
+      "state": "COMPLETED",
+      "currentStep": null,
+      "definitionDigest": "b9ac29d1c24e2e073db78ae132ae6cd397b6a0e8fea053dc60adcfdc4927cd83",
+      "capabilityPins": [
+        {
+          "stepId": "fetch",
+          "ref": "crawler.fetch@1",
+          "contractDigest": "1467078c4d2e064f2601039bdb7f0edae9685b8c022718f7eff680c84ff7a1d0"
+        },
+        {
+          "stepId": "analyze",
+          "ref": "agent.analyze@1",
+          "contractDigest": "f4a4b33c9cb554bafdd8da4a3d71e5031e11ebb074ba14089c2b60924a055ad4"
+        },
+        {
+          "stepId": "save",
+          "ref": "business.persist@1",
+          "contractDigest": "7f84d6b2811faf761b7afa48f5cbc419c1043f5a83f25e2cc73a33bf889e6393"
+        }
+      ],
+      "tasks": [
+        {
+          "taskId": "e381e8c3-da38-4ede-887d-d36cb48577b7",
+          "stepId": "fetch",
+          "taskType": "crawler.fetch",
+          "capabilityKey": "crawler.fetch",
+          "capabilityVersion": 1,
+          "operationId": "op_9f5bd414-b4cf-43a3-bc33-af1b3939e812_fetch",
+          "attempt": 1,
+          "state": "SUCCEEDED",
+          "workerId": "r0-worker",
+          "reservedTokens": 0
+        },
+        {
+          "taskId": "b82eea99-33e0-4c55-8b40-60d9e6780ed5",
+          "stepId": "analyze",
+          "taskType": "agent.analyze",
+          "capabilityKey": "agent.analyze",
+          "capabilityVersion": 1,
+          "operationId": "op_9f5bd414-b4cf-43a3-bc33-af1b3939e812_analyze",
+          "attempt": 1,
+          "state": "SUCCEEDED",
+          "workerId": "r0-worker",
+          "reservedTokens": 0
+        },
+        {
+          "taskId": "883c4bb1-5ecf-4f25-a22a-81803ba24084",
+          "stepId": "save",
+          "taskType": "business.persist",
+          "capabilityKey": "business.persist",
+          "capabilityVersion": 1,
+          "operationId": "op_9f5bd414-b4cf-43a3-bc33-af1b3939e812_save",
+          "attempt": 1,
+          "state": "SUCCEEDED",
+          "workerId": "r0-worker",
+          "reservedTokens": 0
+        }
+      ],
+      "eventTypes": [
+        "process.started",
+        "task.queued",
+        "task.leased",
+        "task.succeeded",
+        "task.queued",
+        "task.leased",
+        "task.succeeded",
+        "task.queued",
+        "task.leased",
+        "task.succeeded",
+        "process.completed"
+      ]
+    },
+    {
+      "businessKey": "R0-QUEUED-1",
+      "processId": "30959a2d-f847-40c8-8597-d8efc6622eed",
+      "workflowId": "scrape-analyze-persist",
+      "workflowVersion": 2,
+      "state": "RUNNING",
+      "currentStep": "fetch",
+      "definitionDigest": "b9ac29d1c24e2e073db78ae132ae6cd397b6a0e8fea053dc60adcfdc4927cd83",
+      "capabilityPins": [
+        {
+          "stepId": "fetch",
+          "ref": "crawler.fetch@1",
+          "contractDigest": "1467078c4d2e064f2601039bdb7f0edae9685b8c022718f7eff680c84ff7a1d0"
+        },
+        {
+          "stepId": "analyze",
+          "ref": "agent.analyze@1",
+          "contractDigest": "f4a4b33c9cb554bafdd8da4a3d71e5031e11ebb074ba14089c2b60924a055ad4"
+        },
+        {
+          "stepId": "save",
+          "ref": "business.persist@1",
+          "contractDigest": "7f84d6b2811faf761b7afa48f5cbc419c1043f5a83f25e2cc73a33bf889e6393"
+        }
+      ],
+      "tasks": [
+        {
+          "taskId": "2c125d03-184e-4940-b298-92a07bb1aa90",
+          "stepId": "fetch",
+          "taskType": "crawler.fetch",
+          "capabilityKey": "crawler.fetch",
+          "capabilityVersion": 1,
+          "operationId": "op_30959a2d-f847-40c8-8597-d8efc6622eed_fetch",
+          "attempt": 1,
+          "state": "QUEUED",
+          "workerId": null,
+          "reservedTokens": 0
+        }
+      ],
+      "eventTypes": [
+        "process.started",
+        "task.queued"
+      ]
+    },
+    {
+      "businessKey": "R0-LEASED-1",
+      "processId": "0e0e9958-f1d0-41df-ab61-76108396e47f",
+      "workflowId": "scrape-analyze-persist",
+      "workflowVersion": 2,
+      "state": "RUNNING",
+      "currentStep": "fetch",
+      "definitionDigest": "b9ac29d1c24e2e073db78ae132ae6cd397b6a0e8fea053dc60adcfdc4927cd83",
+      "capabilityPins": [
+        {
+          "stepId": "fetch",
+          "ref": "crawler.fetch@1",
+          "contractDigest": "1467078c4d2e064f2601039bdb7f0edae9685b8c022718f7eff680c84ff7a1d0"
+        },
+        {
+          "stepId": "analyze",
+          "ref": "agent.analyze@1",
+          "contractDigest": "f4a4b33c9cb554bafdd8da4a3d71e5031e11ebb074ba14089c2b60924a055ad4"
+        },
+        {
+          "stepId": "save",
+          "ref": "business.persist@1",
+          "contractDigest": "7f84d6b2811faf761b7afa48f5cbc419c1043f5a83f25e2cc73a33bf889e6393"
+        }
+      ],
+      "tasks": [
+        {
+          "taskId": "08a7b3c7-7dd4-4007-980c-d58ec2a3c3ec",
+          "stepId": "fetch",
+          "taskType": "crawler.fetch",
+          "capabilityKey": "crawler.fetch",
+          "capabilityVersion": 1,
+          "operationId": "op_0e0e9958-f1d0-41df-ab61-76108396e47f_fetch",
+          "attempt": 1,
+          "state": "LEASED",
+          "workerId": "r0-worker",
+          "reservedTokens": 0
+        }
+      ],
+      "eventTypes": [
+        "process.started",
+        "task.queued",
+        "task.leased"
+      ]
+    }
+  ],
+  "receipts": [
+    {
+      "recordId": "rec-cc3375495d93",
+      "orderId": "R0-DONE-1",
+      "analysisRef": "object://demo-analysis/r0-done/op/analysis.json",
+      "summary": "r0 fixture",
+      "score": 88,
+      "persistedAt": "2026-01-01T00:00:00.000Z",
+      "operationId": "op_9f5bd414-b4cf-43a3-bc33-af1b3939e812_save"
+    }
+  ],
+  "leasedTaskId": "08a7b3c7-7dd4-4007-980c-d58ec2a3c3ec",
+  "resourceUsage": [
+    {
+      "resource": "modelTokens",
+      "used": 80,
+      "reserved": 0,
+      "budget": 2400
+    }
+  ]
+}

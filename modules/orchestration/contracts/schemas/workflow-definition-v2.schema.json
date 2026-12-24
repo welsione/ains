@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://demo.local/schemas/workflow-definition-v2.json",
+  "title": "WorkflowDefinitionV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "version", "inputSchema", "steps"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "inputSchema": { "type": "string", "minLength": 1 },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "use", "input", "next"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "use": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*@[1-9][0-9]*$"
+          },
+          "input": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^\\$(input|[a-z][a-z0-9-]*)\\.[A-Za-z_][A-Za-z0-9_.-]*$"
+            }
+          },
+          "title": { "type": "string", "minLength": 1 },
+          "next": { "type": ["string", "null"] },
+          "timeoutMs": { "type": "integer", "minimum": 1 },
+          "retry": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["maxAttempts", "backoffMs"],
+            "properties": {
+              "maxAttempts": { "type": "integer", "minimum": 1 },
+              "backoffMs": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

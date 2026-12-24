@@ -1,0 +1,6 @@
+{
+  "id": "alpha",
+  "requires": [
+    "beta"
+  ]
+}

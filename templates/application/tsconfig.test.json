@@ -1,0 +1,26 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "jsx": "react-jsx",
+    "types": [
+      "node"
+    ],
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": [
+    "tests/**/*.ts",
+    "modules/**/backend/**/*.ts",
+    "modules/**/contracts/**/*.ts",
+    "modules/**/database/**/*.ts",
+    "modules/**/workers/**/*.ts",
+    ".ains/generated/modules/**/*.ts",
+    ".ains/generated/registry/server.ts",
+    "modules/**/tests/**/*.ts"
+  ]
+}

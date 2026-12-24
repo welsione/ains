@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/workflow-service-view.v1.json",
+  "title": "WorkflowServiceViewV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "serviceId",
+    "serviceTitle",
+    "status"
+  ],
+  "properties": {
+    "serviceId": {
+      "type": "string"
+    },
+    "serviceTitle": {
+      "type": "string"
+    },
+    "status": {
+      "$ref": "https://ains.local/contracts/governance/service-status.v1.json"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"]
+  },
+  "include": [
+    "apps/server/**/*.ts",
+    "modules/**/backend/**/*.ts",
+    "modules/**/contracts/**/*.ts",
+    "modules/**/database/**/*.ts",
+    ".ains/generated/modules/**/*.ts",
+    ".ains/generated/registry/server.ts"
+  ]
+}

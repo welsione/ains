@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/governance/capability-catalog.v1.json",
+  "title": "CapabilityCatalogV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "capabilities",
+    "workflows",
+    "fieldUsages",
+    "summary"
+  ],
+  "properties": {
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/governance/catalog-capability.v1.json"
+      }
+    },
+    "workflows": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/governance/catalog-workflow.v1.json"
+      }
+    },
+    "fieldUsages": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/governance/catalog-field-usage.v1.json"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capabilityCount",
+        "workflowCount",
+        "fieldUsageCount"
+      ],
+      "properties": {
+        "capabilityCount": {
+          "type": "integer"
+        },
+        "workflowCount": {
+          "type": "integer"
+        },
+        "fieldUsageCount": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

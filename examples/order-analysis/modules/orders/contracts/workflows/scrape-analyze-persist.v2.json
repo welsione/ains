@@ -1,0 +1,41 @@
+{
+  "id": "scrape-analyze-persist",
+  "version": 2,
+  "title": "抓取 → Agent 分析 → 业务落库（能力绑定版）",
+  "inputSchema": "workflow-input@1",
+  "steps": [
+    {
+      "id": "fetch",
+      "use": "crawler.fetch@1",
+      "input": {
+        "sourceUrl": "$input.sourceUrl"
+      },
+      "timeoutMs": 5000,
+      "retry": { "maxAttempts": 2, "backoffMs": 100 },
+      "next": "analyze"
+    },
+    {
+      "id": "analyze",
+      "use": "agent.analyze@1",
+      "input": {
+        "contentRef": "$fetch.contentRef"
+      },
+      "timeoutMs": 5000,
+      "retry": { "maxAttempts": 2, "backoffMs": 100 },
+      "next": "save"
+    },
+    {
+      "id": "save",
+      "use": "business.persist@1",
+      "input": {
+        "orderId": "$input.orderId",
+        "analysisRef": "$analyze.analysisRef",
+        "summary": "$analyze.summary",
+        "score": "$analyze.score"
+      },
+      "timeoutMs": 5000,
+      "retry": { "maxAttempts": 2, "backoffMs": 100 },
+      "next": null
+    }
+  ]
+}

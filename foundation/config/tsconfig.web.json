@@ -1,0 +1,26 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"]
+  },
+  "include": [
+    "../../foundation/runtime/core/**/*.ts",
+    "../../foundation/runtime/contracts/**/*.ts",
+    "../../foundation/runtime/web/**/*.ts",
+    "../../foundation/runtime/web/**/*.tsx",
+    "../../foundation/libraries/**/*.ts",
+    "../../foundation/libraries/**/*.tsx",
+    "../../modules/**/frontend/**/*.ts",
+    "../../modules/**/frontend/**/*.tsx",
+    "../../modules/**/contracts/**/*.ts",
+    "../../examples/**/modules/**/frontend/**/*.ts",
+    "../../examples/**/modules/**/frontend/**/*.tsx",
+    "../../examples/**/modules/**/contracts/**/*.ts",
+    "../../apps/web/**/*.ts",
+    "../../apps/web/**/*.tsx",
+    "../../.ains/generated/modules/**/*.ts",
+    "../../.ains/generated/registry/web.ts"
+  ]
+}

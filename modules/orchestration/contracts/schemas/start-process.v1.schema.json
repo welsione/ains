@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/start-process.v1.json",
+  "title": "StartProcessV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["workflowId", "businessKey", "input"],
+  "properties": {
+    "workflowId": { "type": "string", "minLength": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "businessKey": { "type": "string", "minLength": 1 },
+    "input": { "type": "object" }
+  }
+}

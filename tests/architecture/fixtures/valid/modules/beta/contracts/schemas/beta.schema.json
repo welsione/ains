@@ -1,0 +1,5 @@
+{
+  "$id": "https://fixture.local/schemas/beta.json",
+  "title": "Beta",
+  "type": "object"
+}

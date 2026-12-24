@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/workflow-step-definition.v1.json",
+  "title": "WorkflowStepDefinitionV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "next"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "use": {
+      "type": "string"
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "next": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timeoutMs": {
+      "type": "integer"
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxAttempts": {
+          "type": "integer"
+        },
+        "backoffMs": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

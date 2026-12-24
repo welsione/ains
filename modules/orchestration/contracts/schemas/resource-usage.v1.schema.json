@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/resource-usage.v1.json",
+  "title": "ResourceUsageV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "resource",
+    "used",
+    "reserved",
+    "budget"
+  ],
+  "properties": {
+    "resource": {
+      "type": "string"
+    },
+    "used": {
+      "type": "integer"
+    },
+    "reserved": {
+      "type": "integer"
+    },
+    "budget": {
+      "type": "integer"
+    }
+  }
+}

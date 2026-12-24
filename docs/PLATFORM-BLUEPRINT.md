@@ -1,6 +1,10 @@
 # AI 原生交付平台蓝图
 
-v1.0 · 2026-12-23 · 配套可运行模板：[templates/base/](../templates/base/) · 脚手架手册：[SCAFFOLD.md](SCAFFOLD.md)
+> 历史设计文档：写于 EA-1 工程架构重构前，文中 `templates/base` 等路径指代 V1.1 参考实现；当前目录与命令以 [ENGINEERING-ARCHITECTURE.md](ENGINEERING-ARCHITECTURE.md) 与 [SCAFFOLD.md](SCAFFOLD.md) 为准。
+
+v1.0 · 2026-12-23 · 配套[可运行模板](../templates/base/) · [脚手架手册](SCAFFOLD.md)
+
+> [第一版设计方案 V1.1](DESIGN-V1.md)汇总[七条设计原则](DESIGN-V1.md#七条设计原则)、[执行方式的选择](DESIGN-V1.md#执行方式的选择)与[八个问题的验收场景](DESIGN-V1.md#八个问题的验收场景)。本蓝图保留技术选型依据与部署建议。模板当前同时保留 v1 兼容流程并默认使用[流程 v2](DESIGN-V1.md#本版设计如何表达依赖)，Demo 已实现能力契约、字段绑定、回执复用与能力目录。
 
 > **第一性原理**：AI 让实现变便宜，人的注意力成为最稀缺资源。
 > 所以系统不围绕「怎么把代码写出来」设计，而围绕「怎么把承诺定义清楚、把边界守住、把重复判断沉淀成复利资产」设计。
@@ -158,7 +162,7 @@ C 端/调用方
 
 | 契约 | 形态 | 示例 | 守门人 |
 |---|---|---|---|
-| 页面契约 | 页面 JSON（Amis / 自研薄 Schema） | `processes.page.v1.json` | Page Schema 校验 + E2E |
+| 页面契约 | 页面 JSON（Amis / 自研薄 Schema） | `processes.page.v2.json` | Page Schema 校验 + E2E |
 | 扩展契约 | manifest + 类型化宿主 API | `extension-manifest.json` | 扩展注册表 + 宿主 API 版本 |
 | API 契约 | OpenAPI 3.1 + 错误/幂等语义 | `/api/processes` | 生成客户端 + 契约测试 |
 | 流程契约 | 版本化 JSON 工作流定义 | `scrape-analyze-persist.v1.json` | 引擎 + Schema + CI |
@@ -177,7 +181,7 @@ Web / 桌面使用 **Amis**（Apache-2.0）作为成熟 JSON 页面引擎。Amis
   "schemaVersion": 1,
   "schema": {
     "type": "page",
-    "title": "流程工作台",
+    "title": "订单分析",
     "body": ["...Amis schema..."]
   }
 }
@@ -200,7 +204,7 @@ Amis 支持 `registerRenderer` 自定义组件和事件/动作扩展；Demo 用 
   "key": "process-timeline",
   "version": "1.0.0",
   "hostApi": "1",
-  "title": "流程时间线（React 扩展页）",
+  "title": "任务详情",
   "description": "自定义 React 扩展页，通过类型化 host API 读取平台契约",
   "permissions": ["process:read"]
 }
@@ -271,7 +275,8 @@ Demo 定义：
       "task": "persist",
       "outputSchema": "persist-result",
       "next": null,
-      "timeoutMs": 5000
+      "timeoutMs": 5000,
+      "retry": { "maxAttempts": 1, "backoffMs": 0 }
     }
   ]
 }
@@ -281,7 +286,8 @@ Demo 定义：
 
 - 流程定义只描述编排：步骤、下一步、超时、重试；**不放脚本、表达式、业务规则**。
 - 流程实例启动时**固定定义快照与版本**；运行中的实例不因 JSON 更新而改变；新版本影响新实例。
-- 每个步骤只有一种 `task` 类型，平台按 `task` 路由 Worker；Worker 可多语言。
+- v1 模板在流程根节点声明 `inputSchema`，每步按 `task` 路由到 Worker，按 `outputSchema` 校验结果；步骤不支持 `inputSchema`，运行时透传前一步输出。v2 模板默认使用能力 `use`、显式 `input` 字段绑定与发布期校验，具体见 [DESIGN-V1 案例](DESIGN-V1.md#贯穿案例)。
+- `maxAttempts` 包含首次执行。v1 的 `persist` 只执行一次；v2 在具备[逻辑操作标识](DESIGN-V1.md#重试与主动重跑)回执复用后设为 2，并把主动重跑识别为新 `businessKey`。
 - 条件分支/并行/人工审批等复杂能力优先使用引擎原生能力（Conductor 的 SWITCH / FORK_JOIN / HUMAN / sub-workflow）；不要自创图灵完备 DSL。
 - 流程 JSON 变更必须过 JSON Schema、工作流定义校验、契约测试、CI；破坏性变更新增版本。
 
@@ -360,9 +366,9 @@ PersistResult    { orderId, analysisRef, recordId, persistedAt }
 ```
 
 - 生产方是契约属主；消费方只依赖生成类型，不读生产方实现。
-- 变更规则：追加可选字段为兼容；破坏性变更新增版本/路径；语义变化必须更新说明与契约测试（语义漂移最危险）。
-- 不同意图（Create/Update/Query/Event）分开定义；不要用同一个 DTO 覆盖所有场景。
-- 平台流程上下文只保存 `processId`、租户/应用、当前步骤、attempt、引用与 trace；不保存完整业务 DTO。
+- 变更时按[兼容性检查](DESIGN-V1.md#兼容性检查)验证新旧双方。旧接收方可能拒绝新增可选字段。破坏性变更新增版本或路径，语义变化同步更新说明与契约测试。
+- 不同意图（Create/Update/Query/Event）按需分开定义，按[业务能力组织 DTO](DESIGN-V1.md#数据契约的组织方式)。
+- 生产流程上下文保留调度、恢复和字段绑定所需的数据及受控引用。每步只获授权输入，业务事实仍由[权威写入方](DESIGN-V1.md#业务数据所有权)维护。
 
 ---
 
@@ -422,7 +428,7 @@ PersistResult    { orderId, analysisRef, recordId, persistedAt }
 **生产迁移**：将 `WorkflowRuntime` 的语义映射到 Conductor 的 workflow/ task API：
 - 流程定义 JSON 注册到 Conductor（versioned definition）。
 - Worker 用 Conductor SDK poll 任务并回报；`taskReferenceName` 对应步骤。
-- 启动时用 `workflowId`/`correlationId` 固定版本；业务键做幂等查询/唯一约束。
+- 启动时显式指定已发布的流程定义版本。保存引擎实例标识、关联标识及平台依赖快照，按业务键做幂等查询与唯一约束。另行记录[每次尝试实际使用的代码、配置和模型版本](DESIGN-V1.md#执行版本与模型评估)。
 - 超时/重试/退避使用 Conductor task definition 的 timeout/retry policy；仍保留平台侧输出 Schema 校验。
 - 多租户用 task domain / 独立队列 / 任务域 + 凭证隔离；需要企业 RBAC/SSO 时评估 Orkes 商业版。
 - 平台 API 保留统一 envelope 与契约，不让业务服务感知引擎差异。
@@ -444,7 +450,7 @@ PersistResult    { orderId, analysisRef, recordId, persistedAt }
 硬规则：
 
 - 跨服务只经 API/事件；业务服务各自拥有数据，禁止共享业务表。
-- 所有日志/指标/事件带 `tenantId`、`appId`、`processId`、`traceId`（注意脱敏）。
+- 日志和事件记录可信应用、租户与追踪上下文，涉及流程时关联 `processId`。指标按[资源与故障隔离](DESIGN-V1.md#资源与故障隔离)需要聚合，避免把每个实例标识用作指标标签。
 - 审计/事件表 append-only；日志不记录支付凭证、模型密钥、密码。
 - 平台自身状态和业务数据分离；平台不成为数据湖。
 
@@ -500,6 +506,10 @@ PersistResult    { orderId, analysisRef, recordId, persistedAt }
 ---
 
 ## 6. AI 协作规则
+
+> **工程重构先行**　按 [EA-1 目录与依赖设计](ENGINEERING-ARCHITECTURE.md)和 [R0～R7 重构任务书](ai/REFACTOR.md)在本地迁移现有代码、构建、模板与工具。允许调整跨模块路径并保留原行为，过程不启动 V1.2，不接入生产环境。事务、权限和数据兼容边界在合入前复核。
+
+> **V1.2 本地模板例外**　[连续开发任务](ai/V1.2.md)允许 AI 在模板内按已列明的本地范围完成实现和隔离测试，按阶段自动推进。下述单卡分工与实现限制仍适用于其他任务。真实身份、生产数据、密钥和部署不在本次范围内，敏感实现合入前须人工复核。
 
 ### 6.1 分工
 
@@ -665,7 +675,7 @@ cd templates/base && pnpm verify   # typecheck + 契约/流程单测 + 前端构
 - 订单号 `ORD-1001`：正常 A→B→C 完成。
 - 订单号 `retry-1002`：A 首次失败后自动重试成功。
 - 订单号 `agent-fail-1003`：B 不可重试失败，流程进入 FAILED。
-- 切换到「流程时间线（React 扩展页）」查看流程定义快照、任务尝试、审计事件。
+- 切换到「任务详情」查看结论、摘要与进度；展开“技术详情”查看流程定义快照、任务尝试与审计事件。
 - 相同业务单号重复提交：幂等返回同一 processId。
 
 **Demo 明确模拟/未包含**：真实 Conductor/PostgreSQL/NATS/Keycloak/OpenFGA/Novu/OTel；真实 LLM/爬虫；桌面/移动壳；生产级鉴权/支付/多区域高可用。这些在蓝图对应章节给出替换路径。

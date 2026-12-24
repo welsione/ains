@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"]
+  },
+  "include": [
+    "../../foundation/runtime/core/**/*.ts",
+    "../../foundation/runtime/contracts/**/*.ts",
+    "../../foundation/runtime/server/**/*.ts",
+    "../../foundation/libraries/**/*.ts",
+    "../../modules/**/backend/**/*.ts",
+    "../../modules/**/contracts/**/*.ts",
+    "../../modules/**/database/**/*.ts",
+    "../../examples/**/modules/**/backend/**/*.ts",
+    "../../examples/**/modules/**/contracts/**/*.ts",
+    "../../examples/**/modules/**/database/**/*.ts",
+    "../../apps/server/**/*.ts",
+    "../../.ains/generated/modules/**/*.ts",
+    "../../.ains/generated/registry/server.ts"
+  ]
+}

@@ -2,6 +2,7 @@
 .env
 .env.*
 !/templates/base/.env.example
+!/templates/application/.env.example
 /UIUX-test/
 /archive/
 
@@ -12,3 +13,8 @@ node_modules/
 /templates/base/artifacts/
 coverage/
 *.log
+.ains/
+/dist/
+*.tsbuildinfo
+/artifacts/
+/data/

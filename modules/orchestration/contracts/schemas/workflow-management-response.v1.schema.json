@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/workflow-management-response.v1.json",
+  "title": "WorkflowManagementResponseV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "items",
+    "summary"
+  ],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/orchestration/workflow-management-item.v1.json"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflowCount",
+        "currentVersions",
+        "historyVersions",
+        "instances",
+        "running",
+        "completed",
+        "failed"
+      ],
+      "properties": {
+        "workflowCount": {
+          "type": "integer"
+        },
+        "currentVersions": {
+          "type": "integer"
+        },
+        "historyVersions": {
+          "type": "integer"
+        },
+        "instances": {
+          "type": "integer"
+        },
+        "running": {
+          "type": "integer"
+        },
+        "completed": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

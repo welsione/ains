@@ -1,0 +1,8 @@
+{
+  "key": "capability-catalog",
+  "version": "1.2.0",
+  "hostApi": "1",
+  "title": "开发工具",
+  "description": "查看系统能力、字段来源与版本。",
+  "permissions": ["catalog:read", "resources:read"]
+}

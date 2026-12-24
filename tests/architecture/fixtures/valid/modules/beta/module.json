@@ -1,0 +1,9 @@
+{
+  "id": "beta",
+  "entries": {
+    "frontend": "./frontend/public.ts",
+    "backend": "./backend/public.ts",
+    "workers": "./workers/public.ts"
+  },
+  "requires": []
+}

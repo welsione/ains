@@ -1,0 +1,139 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/task-view.v1.json",
+  "title": "TaskViewV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "taskId",
+    "stepId",
+    "taskType",
+    "capabilityKey",
+    "capabilityVersion",
+    "operationId",
+    "attempt",
+    "state",
+    "workerId",
+    "availableAt",
+    "deadlineAt",
+    "createdAt",
+    "updatedAt",
+    "input",
+    "output",
+    "error",
+    "execution",
+    "usage",
+    "reservedTokens"
+  ],
+  "properties": {
+    "taskId": {
+      "type": "string"
+    },
+    "stepId": {
+      "type": "string"
+    },
+    "taskType": {
+      "type": "string"
+    },
+    "capabilityKey": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "capabilityVersion": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "operationId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "attempt": {
+      "type": "integer"
+    },
+    "state": {
+      "$ref": "https://ains.local/contracts/orchestration/task-status.v1.json"
+    },
+    "workerId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "availableAt": {
+      "type": "string"
+    },
+    "deadlineAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "updatedAt": {
+      "type": "string"
+    },
+    "input": {
+      "type": "object"
+    },
+    "output": {},
+    "error": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "execution": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "implementationVersion": {
+          "type": "string"
+        },
+        "configVersion": {
+          "type": "string"
+        },
+        "modelVersion": {
+          "type": "string"
+        },
+        "promptVersion": {
+          "type": "string"
+        }
+      }
+    },
+    "usage": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "modelTokens": {
+          "type": "integer"
+        }
+      }
+    },
+    "reservedTokens": {
+      "type": "integer"
+    }
+  }
+}
