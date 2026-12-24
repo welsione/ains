@@ -261,6 +261,40 @@ export function ensureOrchestrationSchema(db: DatabaseConnection): void {
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS console_commands (
+      command_id TEXT PRIMARY KEY,
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL,
+      request_digest TEXT NOT NULL,
+      preview_id TEXT NOT NULL,
+      expected_revision INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      reason TEXT,
+      result_json TEXT,
+      error_code TEXT,
+      audit_event_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (environment, tenant_id, app_id, actor, idempotency_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS console_command_transitions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      command_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      detail_json TEXT,
+      occurred_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_console_command_transitions
+      ON console_command_transitions (command_id, id);
   `);
 
   // Migration for databases created by the previous demo version.
