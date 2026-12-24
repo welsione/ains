@@ -1,8 +1,0 @@
-{
-  "key": "process-timeline",
-  "version": "1.2.0",
-  "hostApi": "1",
-  "title": "任务详情",
-  "description": "查看一次分析的结果、进度、执行记录与技术详情。",
-  "permissions": ["process:read", "process:write"]
-}

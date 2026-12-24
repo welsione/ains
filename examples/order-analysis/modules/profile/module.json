@@ -1,8 +1,0 @@
-{
-  "id": "profile",
-  "entries": {
-    "frontend": "./frontend/public.ts",
-    "backend": "./backend/public.ts"
-  },
-  "requires": []
-}
