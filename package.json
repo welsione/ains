@@ -16,6 +16,7 @@
     "verify:template:core": "pnpm verify:core",
     "test:scaffold": "node --test --test-concurrency=1 foundation/development/scaffold/test/*.test.mjs",
     "verify:scaffold": "node foundation/development/scaffold/scripts/verify-scaffold.mjs",
+    "verify:public": "bash scripts/verify-public.sh",
     "verify": "pnpm verify:core && pnpm test:artifacts && pnpm test:console:ui && pnpm test:console:load && pnpm test:ui && pnpm test:s01 && pnpm test:scaffold && pnpm verify:scaffold",
     "create:app": "node foundation/development/scaffold/bin/create-ains-app.mjs",
     "generate:contracts": "node foundation/development/generators/contracts-cli.mjs generate",

@@ -114,6 +114,7 @@ export interface TaskRecord {
   reservedTokens: number;
   availableAt: string;
   deadlineAt: string | null;
+  queueDeadlineAt: string | null;
   timeoutMs: number;
   createdAt: string;
   updatedAt: string;

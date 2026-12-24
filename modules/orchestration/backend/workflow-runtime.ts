@@ -14,8 +14,22 @@ import {
   stableJson,
 } from '../../../foundation/runtime/core/stable-json.js';
 import type { ContractRegistry, ValidationFailure } from '../../../foundation/runtime/contracts/schema-registry.js';
+import {
+  contractDigestFor,
+  fullContractDigest,
+  sha256Hex,
+  stableDigest,
+} from '../../../foundation/runtime/contracts/digest.js';
 import type { DatabaseConnection } from '../../../foundation/runtime/server/database.js';
 import { runInTransaction } from '../../../foundation/runtime/server/database.js';
+import type { TaskReportV2 } from '../../../.ains/generated/modules/orchestration/contracts/task-report/v2.js';
+import {
+  evaluateCapabilityEligibility,
+  type EligibilityBinding,
+  type EligibilityLease,
+  type EligibilitySession,
+} from './eligibility.js';
+import type { RuntimePolicies } from './policies.js';
 import {
   isCapabilityDefinition,
   isCapabilityStep,
@@ -39,6 +53,8 @@ import {
   type WorkflowStep,
 } from './types.js';
 import type { WorkflowRegistry } from './workflow-registry.js';
+import { legacyMatch, validateLegacyTaskTypes } from './task-selectors.js';
+import type { TaskSelector } from '../../governance/backend/public.js';
 
 export interface HeartbeatStoreLike {
   touch(context: TenantContext, workerId: string, taskTypes: string[], at: string): void;
@@ -46,6 +62,7 @@ export interface HeartbeatStoreLike {
 
 export interface CapabilityRegistryLike {
   getByRef(ref: string): CapabilityDefinition;
+  has(ref: string): boolean;
   validateSchema(schema: JsonSchema, data: unknown): ValidationFailure[];
 }
 
@@ -87,8 +104,15 @@ interface TaskRow {
   usage_json: string | null;
   reserved_tokens: number;
   worker_id: string | null;
+  session_id?: string | null;
+  lease_token_hash?: string | null;
+  report_digest?: string | null;
   available_at: string;
   deadline_at: string | null;
+  queue_deadline_at?: string | null;
+  storage_scope?: string | null;
+  cancel_requested_at?: string | null;
+  last_diagnosis_json?: string | null;
   timeout_ms: number;
   created_at: string;
   updated_at: string;
@@ -123,6 +147,9 @@ export interface RuntimeOptions {
   heartbeatStore?: HeartbeatStoreLike;
   modelTokenBudgets?: Record<string, number>;
   defaultModelTokenBudget?: number;
+  queueWaitMs?: number;
+  environment?: string;
+  policies?: RuntimePolicies;
   now?: () => Date;
 }
 
@@ -190,6 +217,7 @@ function mapTask(row: TaskRow): TaskRecord {
     reservedTokens: row.reserved_tokens,
     availableAt: row.available_at,
     deadlineAt: row.deadline_at,
+    queueDeadlineAt: row.queue_deadline_at ?? null,
     timeoutMs: row.timeout_ms,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -231,6 +259,9 @@ export class WorkflowRuntime {
   private readonly now: () => Date;
   private readonly modelTokenBudgets: Record<string, number>;
   private readonly defaultModelTokenBudget: number;
+  private readonly queueWaitMs: number;
+  private readonly environment: string;
+  private readonly policies: RuntimePolicies | undefined;
 
   constructor(options: RuntimeOptions) {
     this.db = options.db;
@@ -243,6 +274,11 @@ export class WorkflowRuntime {
     const envBudget = Number(process.env.DEMO_MODEL_TOKEN_BUDGET ?? 2400);
     this.defaultModelTokenBudget =
       options.defaultModelTokenBudget ?? (Number.isFinite(envBudget) && envBudget > 0 ? envBudget : 2400);
+    const envQueueWait = Number(process.env.AINS_QUEUE_WAIT_MS ?? 300_000);
+    const queueWait = options.queueWaitMs ?? (Number.isFinite(envQueueWait) && envQueueWait > 0 ? envQueueWait : 300_000);
+    this.queueWaitMs = Math.max(1, queueWait);
+    this.environment = options.environment ?? process.env.AINS_ENVIRONMENT ?? 'local';
+    this.policies = options.policies;
   }
 
   private timestamp(): string {
@@ -424,11 +460,15 @@ export class WorkflowRuntime {
     inputJson: string,
     availableAt: string,
     at: string,
+    storageScope: string | null = null,
   ): EnqueueResult {
     let capabilityKey: string | null = null;
     let capabilityVersion: number | null = null;
     let operationId: string | null = null;
     let reservedTokens = 0;
+    const queueDeadlineAt = new Date(
+      new Date(availableAt).getTime() + this.queueWaitMs,
+    ).toISOString();
 
     if (isCapabilityStep(step)) {
       const pin = capabilityPinFor(process, step.id);
@@ -467,8 +507,9 @@ export class WorkflowRuntime {
           (id, process_id, tenant_id, app_id, step_id, task_type, capability_key,
            capability_version, operation_id, attempt, state, input_json, output_json,
            error_json, execution_json, usage_json, reserved_tokens, worker_id,
-           available_at, deadline_at, timeout_ms, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', ?, NULL, NULL, NULL, NULL, ?, NULL, ?, NULL, ?, ?, ?)`,
+           available_at, deadline_at, queue_deadline_at, storage_scope, timeout_ms,
+           created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', ?, NULL, NULL, NULL, NULL, ?, NULL, ?, NULL, ?, ?, ?, ?, ?)`,
       )
       .run(
         taskId,
@@ -484,6 +525,8 @@ export class WorkflowRuntime {
         inputJson,
         reservedTokens,
         availableAt,
+        queueDeadlineAt,
+        storageScope,
         step.timeoutMs ?? 30_000,
         at,
         at,
@@ -639,6 +682,35 @@ export class WorkflowRuntime {
       const resolved = isCapabilityDefinition(definition)
         ? this.buildResolvedManifest(definition, at)
         : null;
+      if (resolved && this.policies) {
+        for (const pin of resolved.capabilities) {
+          const paused = this.policies.isPaused(
+            params.context,
+            pin.ref,
+            pin.contract.owner,
+            null,
+          );
+          if (paused.paused) {
+            throw conflict(
+              'CAPABILITY_PAUSED',
+              `Capability ${pin.ref} is paused and cannot be used by a new process`,
+              { ref: pin.ref, reasons: paused.reasons.map((reason) => reason.code) },
+            );
+          }
+          const lifecycle = this.policies.lifecycleOf(
+            params.context,
+            pin.ref,
+            pin.contract.status,
+          );
+          if (lifecycle !== 'ACTIVE') {
+            throw conflict(
+              lifecycle === 'RETIRED' ? 'CAPABILITY_RETIRED' : 'CAPABILITY_DEPRECATED',
+              `Capability ${pin.ref} lifecycle is ${lifecycle}; new processes cannot bind it`,
+              { ref: pin.ref, lifecycle },
+            );
+          }
+        }
+      }
       const processId = randomUUID();
       const traceId = randomUUID();
       const firstStep = definition.steps[0];
@@ -724,37 +796,65 @@ export class WorkflowRuntime {
     if (!params.workerId?.trim()) {
       throw badRequest('WORKER_ID_REQUIRED', 'workerId is required');
     }
+    // Validate the whole declaration before touching heartbeats, sweeps or tasks.
+    const selectors = validateLegacyTaskTypes(params.taskTypes, this.capabilities);
     this.sweepTimeouts();
 
     const { tenantId, appId } = params.context;
-    const types = params.taskTypes ?? [];
     const nowIso = this.timestamp();
 
     return runInTransaction(this.db, () => {
       this.heartbeatStore?.touch(
         { tenantId, appId },
         params.workerId,
-        Array.from(new Set(types)).sort(),
+        Array.from(new Set(params.taskTypes)).sort(),
         nowIso,
       );
 
-      const typeClause = types.length
-        ? `AND t.task_type IN (${types.map(() => '?').join(', ')})`
-        : '';
-      const row = this.db
+      const candidates = this.db
         .prepare(
           `SELECT t.*, p.trace_id AS trace_id, p.workflow_id AS workflow_id,
-                  p.workflow_version AS workflow_version
+                  p.workflow_version AS workflow_version, p.resolved_json AS resolved_json
            FROM tasks t JOIN processes p ON p.id = t.process_id
            WHERE t.tenant_id = ? AND t.app_id = ? AND t.state = 'QUEUED'
-             AND t.available_at <= ? ${typeClause}
-           ORDER BY t.available_at ASC, t.created_at ASC
-           LIMIT 1`,
+             AND t.available_at <= ?
+             AND (t.queue_deadline_at IS NULL OR t.queue_deadline_at > ?)
+           ORDER BY t.available_at ASC, t.created_at ASC, t.id ASC`,
         )
-        .get(tenantId, appId, nowIso, ...types) as
-        | (TaskRow & { trace_id: string; workflow_id: string; workflow_version: number })
-        | undefined;
+        .all(tenantId, appId, nowIso, nowIso) as unknown as Array<
+        TaskRow & {
+          trace_id: string;
+          workflow_id: string;
+          workflow_version: number;
+          resolved_json: string | null;
+        }
+      >;
 
+      // Skip queue heads whose exact version, contract digest or legacy shape
+      // does not match this declaration.
+      const row = candidates.find((candidate) => {
+        if (!selectors.some((selector) => this.selectorMatches(candidate, selector))) {
+          return false;
+        }
+        if (
+          this.policies &&
+          candidate.capability_key &&
+          candidate.capability_version !== null
+        ) {
+          const ref = `${candidate.capability_key}@${candidate.capability_version}`;
+          const contract = this.capabilities.has(ref)
+            ? this.capabilities.getByRef(ref)
+            : null;
+          const paused = this.policies.isPaused(
+            params.context,
+            ref,
+            contract?.owner ?? '',
+            params.workerId,
+          );
+          if (paused.paused) return false;
+        }
+        return true;
+      });
       if (!row) return null;
 
       const deadlineAt = new Date(this.now().getTime() + row.timeout_ms).toISOString();
@@ -802,6 +902,20 @@ export class WorkflowRuntime {
     });
   }
 
+  private selectorMatches(
+    task: TaskRow & { resolved_json: string | null },
+    selector: TaskSelector,
+  ): boolean {
+    if (!legacyMatch(task, selector)) return false;
+    if (selector.kind === 'legacy') return true;
+    const resolved = parseJson<ResolvedWorkflowManifest | null>(task.resolved_json, null);
+    const pin = resolved?.capabilities.find((candidate) => candidate.stepId === task.step_id);
+    if (!pin || pin.ref !== selector.ref) return false;
+    if (!this.capabilities.has(selector.ref)) return false;
+    const contract = this.capabilities.getByRef(selector.ref);
+    return pin.contractDigest === digest(contract);
+  }
+
   private validateReportedError(
     task: TaskRow,
     process: ProcessRow,
@@ -842,9 +956,16 @@ export class WorkflowRuntime {
     this.sweepTimeouts();
 
     let contractViolation: { failures: unknown; message: string } | null = null;
+    let cancelledSettlement: ReportResult | null = null;
 
     const result = runInTransaction(this.db, () => {
       const task = this.assertOwned(this.getTaskRow(taskId), ctx, 'task');
+      if (task.session_id) {
+        throw conflict(
+          'SESSION_BOUND_TASK',
+          'Task lease is bound to a worker session; use POST /api/v2/tasks/{taskId}/report',
+        );
+      }
       const process = this.getProcessRow(task.process_id)!;
 
       if (report.attempt !== task.attempt) {
@@ -868,6 +989,50 @@ export class WorkflowRuntime {
       }
 
       const at = this.timestamp();
+      if (process.state === 'CANCELLED' || task.cancel_requested_at) {
+        this.chargeReservation(task, report.usage ?? null);
+        this.db
+          .prepare(
+            `UPDATE tasks
+             SET state = 'CANCELLED', reserved_tokens = 0,
+                 output_json = COALESCE(?, output_json),
+                 error_json = COALESCE(?, error_json),
+                 execution_json = COALESCE(?, execution_json),
+                 usage_json = COALESCE(?, usage_json),
+                 updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            report.status === 'SUCCEEDED' && report.output !== undefined
+              ? stableJson(report.output)
+              : null,
+            report.status === 'FAILED' && report.error ? stableJson(report.error) : null,
+            report.execution ? stableJson(report.execution) : null,
+            report.usage ? stableJson(report.usage) : null,
+            at,
+            task.id,
+          );
+        this.addEvent(
+          process.id,
+          ctx,
+          'task.late_result_after_cancel',
+          {
+            taskId: task.id,
+            stepId: task.step_id,
+            attempt: task.attempt,
+            operationId: task.operation_id,
+            status: report.status,
+          },
+          at,
+        );
+        cancelledSettlement = {
+          task: mapTask(this.getTaskRow(task.id)!),
+          process: mapProcess(this.getProcessRow(process.id)!),
+          duplicate: false,
+        };
+        return cancelledSettlement;
+      }
+
       const definition = JSON.parse(process.definition_json) as WorkflowDefinition;
       const step = this.stepFor(definition, task.step_id);
 
@@ -989,7 +1154,15 @@ export class WorkflowRuntime {
           }
         }
 
-        const enqueued = this.enqueueTask(process, nextStep, 1, nextInputJson, at, at);
+        const enqueued = this.enqueueTask(
+          process,
+          nextStep,
+          1,
+          nextInputJson,
+          at,
+          at,
+          task.storage_scope ?? null,
+        );
         if (!enqueued.ok) this.failProcess(process, enqueued.error, at);
       }
 
@@ -1007,6 +1180,318 @@ export class WorkflowRuntime {
         { failures: (contractViolation as { failures: unknown }).failures },
       );
     }
+    if (cancelledSettlement) {
+      throw conflict(
+        'TASK_CANCELLED',
+        'task was cancelled; late result was recorded but cannot advance the process',
+      );
+    }
+    return result;
+  }
+
+  reportTaskV2(taskId: string, report: TaskReportV2, ctx: WorkflowContext): ReportResult {
+    assertTenantContext(ctx);
+    this.contracts.assertValid('task-report.v2', report, 'task report');
+    this.sweepTimeouts();
+
+    let contractViolation: { failures: unknown; message: string } | null = null;
+
+    const result = runInTransaction(this.db, () => {
+      const task = this.assertOwned(this.getTaskRow(taskId), ctx, 'task');
+      const process = this.getProcessRow(task.process_id)!;
+      if (task.session_id !== report.sessionId) {
+        throw conflict(
+          'SESSION_MISMATCH',
+          'Task lease was not issued to the reporting worker session',
+        );
+      }
+      if (!task.lease_token_hash || sha256Hex(report.leaseToken) !== task.lease_token_hash) {
+        throw conflict('STALE_LEASE', 'Lease token does not match the issued task lease');
+      }
+      if (report.attempt !== task.attempt) {
+        throw conflict('STALE_ATTEMPT', 'report attempt does not match the leased task attempt', {
+          expected: task.attempt,
+          received: report.attempt,
+          taskState: task.state,
+        });
+      }
+      const reportDigest = stableDigest({
+        sessionId: report.sessionId,
+        attempt: report.attempt,
+        leaseToken: report.leaseToken,
+        status: report.status,
+        output: report.output ?? null,
+        error: report.error ?? null,
+        execution: report.execution ?? null,
+        usage: report.usage ?? null,
+      });
+
+      if (task.state !== 'LEASED') {
+        if (task.report_digest) {
+          if (
+            task.report_digest === reportDigest &&
+            (task.state === 'CANCELLED' ||
+              (task.state === 'SUCCEEDED' && report.status === 'SUCCEEDED') ||
+              (task.state === 'FAILED' && report.status === 'FAILED'))
+          ) {
+            return {
+              task: mapTask(task),
+              process: mapProcess(process),
+              duplicate: true,
+            };
+          }
+          throw conflict(
+            'REPORT_CONFLICT',
+            'Task report was already committed with different content',
+          );
+        }
+        throw conflict('STALE_LEASE', `task is ${task.state}, not LEASED`, {
+          taskState: task.state,
+        });
+      }
+
+      const nowDate = this.now();
+      const nowIso = nowDate.toISOString();
+      if (task.deadline_at && nowDate.getTime() >= Date.parse(task.deadline_at)) {
+        throw conflict('LEASE_EXPIRED', 'task lease expired before the report arrived', {
+          deadlineAt: task.deadline_at,
+        });
+      }
+
+      const definition = JSON.parse(process.definition_json) as WorkflowDefinition;
+      const step = this.stepFor(definition, task.step_id);
+      const pin = capabilityPinFor(process, task.step_id);
+      if (!pin) {
+        throw contractError('CONTRACT_MISMATCH', `Capability pin missing for ${task.step_id}`);
+      }
+      const expectedRuntime = pin.contract.runtime;
+      if (!report.execution) {
+        throw contractError(
+          'CONTRACT_MISMATCH',
+          `Execution metadata is required for ${pin.ref}`,
+        );
+      }
+      const executionMatches =
+        report.execution.implementationVersion === expectedRuntime.implementationVersion &&
+        report.execution.configVersion === expectedRuntime.configVersion &&
+        (expectedRuntime.modelVersion === undefined ||
+          report.execution.modelVersion === expectedRuntime.modelVersion) &&
+        (expectedRuntime.promptVersion === undefined ||
+          report.execution.promptVersion === expectedRuntime.promptVersion);
+      if (!executionMatches) {
+        throw contractError(
+          'CONTRACT_MISMATCH',
+          `Reported execution does not match pinned runtime for ${pin.ref}`,
+          { expected: expectedRuntime, received: report.execution },
+        );
+      }
+      if (task.reserved_tokens > 0 && report.usage?.modelTokens === undefined) {
+        throw contractError(
+          'USAGE_REQUIRED',
+          `Usage metadata is required for ${pin.ref} because it reserves modelTokens`,
+        );
+      }
+
+      if (process.state === 'CANCELLED' || task.cancel_requested_at) {
+        this.chargeReservation(task, report.usage ?? null);
+        let lateError: TaskError | null = null;
+        if (report.status === 'FAILED') {
+          lateError = this.validateReportedError(task, process, report);
+        } else {
+          const failures = this.capabilities.validateSchema(
+            pin.contract.outputSchema,
+            report.output,
+          );
+          if (failures.length > 0) {
+            lateError = {
+              code: 'CONTRACT_VIOLATION',
+              message: `output violates ${pin.ref}`,
+              retryable: false,
+            };
+            contractViolation = { failures, message: lateError.message };
+          }
+        }
+        this.db
+          .prepare(
+            `UPDATE tasks
+             SET state = 'CANCELLED', output_json = ?, error_json = ?,
+                 execution_json = ?, usage_json = ?, reserved_tokens = 0,
+                 report_digest = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            lateError === null && report.status === 'SUCCEEDED'
+              ? stableJson(report.output)
+              : null,
+            lateError ? stableJson(lateError) : null,
+            report.execution ? stableJson(report.execution) : null,
+            report.usage ? stableJson(report.usage) : null,
+            reportDigest,
+            nowIso,
+            task.id,
+          );
+        this.addEvent(
+          process.id,
+          ctx,
+          'task.late_result_after_cancel',
+          {
+            taskId: task.id,
+            stepId: task.step_id,
+            attempt: task.attempt,
+            operationId: task.operation_id,
+            status: report.status,
+            errorCode: lateError?.code ?? null,
+          },
+          nowIso,
+        );
+        return {
+          task: mapTask(this.getTaskRow(task.id)!),
+          process: mapProcess(this.getProcessRow(process.id)!),
+          duplicate: false,
+        };
+      }
+
+      if (report.status === 'FAILED') {
+        const error = this.validateReportedError(task, process, report);
+        this.chargeReservation(task, report.usage ?? null);
+        this.failTask(task, process, step, error, { timedOut: false }, nowIso, {
+          execution: report.execution ?? null,
+          usage: report.usage ?? null,
+        });
+        this.db
+          .prepare('UPDATE tasks SET report_digest = ? WHERE id = ?')
+          .run(reportDigest, task.id);
+        return {
+          task: mapTask(this.getTaskRow(task.id)!),
+          process: mapProcess(this.getProcessRow(process.id)!),
+          duplicate: false,
+        };
+      }
+
+      const failures = this.capabilities.validateSchema(
+        pin.contract.outputSchema,
+        report.output,
+      );
+      if (failures.length > 0) {
+        const error: TaskError = {
+          code: 'CONTRACT_VIOLATION',
+          message: `output violates ${pin.ref}`,
+          retryable: false,
+        };
+        this.chargeReservation(task, report.usage ?? null);
+        this.failTask(task, process, step, error, { timedOut: false }, nowIso, {
+          execution: report.execution ?? null,
+          usage: report.usage ?? null,
+        });
+        this.db
+          .prepare('UPDATE tasks SET report_digest = ? WHERE id = ?')
+          .run(reportDigest, task.id);
+        contractViolation = { failures, message: error.message };
+        return {
+          task: mapTask(this.getTaskRow(task.id)!),
+          process: mapProcess(this.getProcessRow(process.id)!),
+          duplicate: false,
+        };
+      }
+
+      const outputJson = stableJson(report.output);
+      this.db
+        .prepare(
+          `UPDATE tasks
+           SET state = 'SUCCEEDED', output_json = ?, error_json = NULL,
+               execution_json = ?, usage_json = ?, reserved_tokens = 0,
+               report_digest = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          outputJson,
+          report.execution ? stableJson(report.execution) : null,
+          report.usage ? stableJson(report.usage) : null,
+          reportDigest,
+          nowIso,
+          task.id,
+        );
+      this.chargeReservation(task, report.usage ?? null);
+      this.addEvent(
+        process.id,
+        ctx,
+        'task.succeeded',
+        {
+          taskId: task.id,
+          stepId: task.step_id,
+          taskType: task.task_type,
+          attempt: task.attempt,
+          operationId: task.operation_id,
+          execution: report.execution ?? null,
+          usage: report.usage ?? null,
+        },
+        nowIso,
+      );
+
+      if (step.next === null) {
+        this.db
+          .prepare(
+            `UPDATE processes
+             SET state = 'COMPLETED', current_step = NULL, output_json = ?, error_json = NULL, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(outputJson, nowIso, process.id);
+        this.addEvent(process.id, ctx, 'process.completed', {}, nowIso);
+      } else {
+        const nextStep = this.stepFor(definition, step.next);
+        this.db
+          .prepare(`UPDATE processes SET current_step = ?, updated_at = ? WHERE id = ?`)
+          .run(nextStep.id, nowIso, process.id);
+        let nextInputJson = outputJson;
+        if (isCapabilityStep(nextStep)) {
+          const outputs = this.loadSucceededStepOutputs(process.id);
+          outputs.set(step.id, JSON.parse(outputJson) as unknown);
+          try {
+            const nextInput = this.buildBoundInput(process, definition, nextStep, outputs);
+            nextInputJson = stableJson(nextInput);
+          } catch (error) {
+            const taskError: TaskError = {
+              code: 'CONTRACT_VIOLATION',
+              message: error instanceof Error ? error.message : String(error),
+              retryable: false,
+            };
+            this.failProcess(process, taskError, nowIso);
+            contractViolation = {
+              failures: (error as { details?: unknown }).details ?? [],
+              message: taskError.message,
+            };
+            return {
+              task: mapTask(this.getTaskRow(task.id)!),
+              process: mapProcess(this.getProcessRow(process.id)!),
+              duplicate: false,
+            };
+          }
+        }
+        const enqueued = this.enqueueTask(
+          process,
+          nextStep,
+          1,
+          nextInputJson,
+          nowIso,
+          nowIso,
+          task.storage_scope ?? null,
+        );
+        if (!enqueued.ok) this.failProcess(process, enqueued.error, nowIso);
+      }
+
+      return {
+        task: mapTask(this.getTaskRow(task.id)!),
+        process: mapProcess(this.getProcessRow(process.id)!),
+        duplicate: false,
+      };
+    });
+
+    if (contractViolation) {
+      const violation = contractViolation as { failures: unknown; message: string };
+      throw contractError('CONTRACT_VIOLATION', violation.message, {
+        failures: violation.failures,
+      });
+    }
     return result;
   }
 
@@ -1022,7 +1507,7 @@ export class WorkflowRuntime {
       usage: UsageMetadata | null;
     } = { execution: null, usage: null },
   ): void {
-    const taskState: TaskState = options.timedOut ? 'TIMED_OUT' : 'FAILED';
+      const taskState: TaskState = options.timedOut ? 'TIMED_OUT' : 'FAILED';
     this.db
       .prepare(
         `UPDATE tasks
@@ -1065,6 +1550,7 @@ export class WorkflowRuntime {
         task.input_json,
         availableAt,
         at,
+        task.storage_scope ?? null,
       );
       if (!enqueued.ok) {
         this.failProcess(process, enqueued.error, at);
@@ -1093,7 +1579,9 @@ export class WorkflowRuntime {
   }
 
   sweepTimeouts(): void {
-    const nowIso = this.timestamp();
+    const nowDate = this.now();
+    const nowMs = nowDate.getTime();
+    const nowIso = nowDate.toISOString();
     const expired = this.db
       .prepare(
         `SELECT id FROM tasks WHERE state = 'LEASED' AND deadline_at IS NOT NULL AND deadline_at <= ?`,
@@ -1105,7 +1593,111 @@ export class WorkflowRuntime {
         const task = this.getTaskRow(item.id);
         if (!task || task.state !== 'LEASED') return;
         const process = this.getProcessRow(task.process_id);
-        if (!process || process.state !== 'RUNNING') return;
+        if (!process) return;
+        const pin = capabilityPinFor(process, task.step_id);
+
+        if (process.state === 'CANCELLED' || task.cancel_requested_at) {
+          if (pin?.contract.effects.kind === 'EXTERNAL_WRITE') {
+            const error: TaskError = {
+              code: 'OUTCOME_UNKNOWN',
+              message: `cancelled external write ${pin.ref} outcome unknown`,
+              retryable: false,
+            };
+            const items = this.createReconciliationItems(
+              task,
+              process,
+              {
+                reason: 'CANCELLED_DURING_EXECUTION',
+                capabilityRef: pin.ref,
+                effects: pin.contract.effects,
+              },
+              nowIso,
+            );
+            this.db
+              .prepare(
+                `UPDATE tasks SET state = 'CANCELLED', error_json = ?, updated_at = ? WHERE id = ?`,
+              )
+              .run(stableJson(error), nowIso, task.id);
+            this.addEvent(
+              process.id,
+              { tenantId: process.tenant_id, appId: process.app_id },
+              'task.cancelled',
+              {
+                taskId: task.id,
+                stepId: task.step_id,
+                attempt: task.attempt,
+                operationId: task.operation_id,
+                outcome: 'OUTCOME_UNKNOWN',
+                reconciliationItemIds: items,
+              },
+              nowIso,
+            );
+          } else {
+            this.chargeReservation(task, null);
+            this.db
+              .prepare(
+                `UPDATE tasks SET state = 'CANCELLED', reserved_tokens = 0, updated_at = ?
+                 WHERE id = ?`,
+              )
+              .run(nowIso, task.id);
+            this.addEvent(
+              process.id,
+              { tenantId: process.tenant_id, appId: process.app_id },
+              'task.cancelled',
+              {
+                taskId: task.id,
+                stepId: task.step_id,
+                attempt: task.attempt,
+                operationId: task.operation_id,
+              },
+              nowIso,
+            );
+          }
+          return;
+        }
+
+        if (process.state !== 'RUNNING') return;
+        if (pin?.contract.effects.kind === 'EXTERNAL_WRITE') {
+          const error: TaskError = {
+            code: 'OUTCOME_UNKNOWN',
+            message: `external write ${pin.ref} outcome unknown after ${task.timeout_ms}ms timeout`,
+            retryable: false,
+          };
+          const items = this.createReconciliationItems(
+            task,
+            process,
+            {
+              reason: 'EXECUTION_TIMEOUT',
+              capabilityRef: pin.ref,
+              effects: pin.contract.effects,
+            },
+            nowIso,
+          );
+          this.db
+            .prepare(
+              `UPDATE tasks SET state = 'TIMED_OUT', error_json = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(stableJson(error), nowIso, task.id);
+          this.addEvent(
+            process.id,
+            { tenantId: process.tenant_id, appId: process.app_id },
+            'task.timed_out',
+            {
+              taskId: task.id,
+              stepId: task.step_id,
+              taskType: task.task_type,
+              attempt: task.attempt,
+              operationId: task.operation_id,
+              error,
+              reconciliationItemIds: items,
+            },
+            nowIso,
+          );
+          this.failProcess(process, error, nowIso);
+          return;
+        }
+
         const definition = JSON.parse(process.definition_json) as WorkflowDefinition;
         const step = this.stepFor(definition, task.step_id);
         const error: TaskError = {
@@ -1117,6 +1709,212 @@ export class WorkflowRuntime {
         this.failTask(task, process, step, error, { timedOut: true }, nowIso);
       });
     }
+
+    const expiredQueued = this.db
+      .prepare(
+        `SELECT id FROM tasks
+         WHERE state = 'QUEUED' AND queue_deadline_at IS NOT NULL AND queue_deadline_at <= ?`,
+      )
+      .all(nowIso) as Array<{ id: string }>;
+    for (const item of expiredQueued) {
+      runInTransaction(this.db, () => {
+        const task = this.getTaskRow(item.id);
+        if (!task || task.state !== 'QUEUED') return;
+        if (!task.queue_deadline_at || task.queue_deadline_at > nowIso) return;
+        const process = this.getProcessRow(task.process_id);
+        if (!process || process.state !== 'RUNNING') return;
+        const pin = capabilityPinFor(process, task.step_id);
+        const ref =
+          task.capability_key && task.capability_version !== null
+            ? `${task.capability_key}@${task.capability_version}`
+            : pin?.ref ?? null;
+        const diagnosis = ref
+          ? this.diagnoseCapabilityRow(ref, task.tenant_id, task.app_id, nowMs, nowIso)
+          : {
+              ref: null,
+              observedAt: nowIso,
+              dispatchable: false,
+              reason: 'LEGACY_TASK',
+              candidates: 0,
+              ready: 0,
+              availableSlots: 0,
+              excluded: [],
+            };
+        const error: TaskError = {
+          code: 'QUEUE_WAIT_EXCEEDED',
+          message: `task waited past queue deadline ${task.queue_deadline_at}`,
+          retryable: false,
+        };
+        this.chargeReservation(task, { modelTokens: 0 });
+        this.db
+          .prepare(
+            `UPDATE tasks
+             SET state = 'TIMED_OUT', error_json = ?, reserved_tokens = 0,
+                 last_diagnosis_json = ?, updated_at = ?
+             WHERE id = ? AND state = 'QUEUED'`,
+          )
+          .run(
+            stableJson(error),
+            stableJson({ ...diagnosis, lastBlockedAt: nowIso }),
+            nowIso,
+            task.id,
+          );
+        this.addEvent(
+          process.id,
+          { tenantId: process.tenant_id, appId: process.app_id },
+          'task.queue_wait_exceeded',
+          {
+            taskId: task.id,
+            stepId: task.step_id,
+            taskType: task.task_type,
+            attempt: task.attempt,
+            operationId: task.operation_id,
+            queueDeadlineAt: task.queue_deadline_at,
+            error,
+            lastDiagnosis: diagnosis,
+          },
+          nowIso,
+        );
+        this.failProcess(process, error, nowIso);
+      });
+    }
+  }
+
+  private diagnoseCapabilityRow(
+    ref: string,
+    tenantId: string,
+    appId: string,
+    nowMs: number,
+    nowIso: string,
+  ) {
+    const sessionRows = this.db
+      .prepare(
+        `SELECT * FROM worker_sessions
+         WHERE environment = ? AND tenant_id = ? AND app_id = ? AND status = 'ACTIVE'`,
+      )
+      .all(this.environment, tenantId, appId) as Array<Record<string, unknown>>;
+    const sessions: EligibilitySession[] = [];
+    for (const row of sessionRows) {
+      const bindingRows = this.db
+        .prepare('SELECT * FROM session_capabilities WHERE session_id = ?')
+        .all(row.session_id as string) as Array<Record<string, unknown>>;
+      sessions.push({
+        sessionId: row.session_id as string,
+        instanceId: row.instance_id as string,
+        generation: Number(row.generation),
+        status: row.status as string,
+        registeredAt: row.registered_at as string,
+        lastSeenAt: (row.last_seen_at as string | null) ?? null,
+        freeSlots: Number(row.free_slots),
+        maxConcurrency: Number(row.max_concurrency),
+        bindings: bindingRows.map((binding) => ({
+          ref: binding.ref as string,
+          key: binding.capability_key as string,
+          version: Number(binding.capability_version),
+          digestFormat: binding.digest_format as string,
+          contractDigest: binding.contract_digest as string,
+          readiness: binding.readiness as EligibilityBinding['readiness'],
+          reason: (binding.reason as string | null) ?? null,
+          localConcurrency: (binding.local_concurrency as number | null) ?? null,
+        })),
+      });
+    }
+    const leaseRows = this.db
+      .prepare(
+        `SELECT worker_id, capability_key, capability_version FROM tasks
+         WHERE tenant_id = ? AND app_id = ? AND state = 'LEASED'
+           AND (deadline_at IS NULL OR deadline_at > ?)`,
+      )
+      .all(tenantId, appId, nowIso) as Array<{
+      worker_id: string | null;
+      capability_key: string | null;
+      capability_version: number | null;
+    }>;
+    const leases: EligibilityLease[] = [];
+    for (const lease of leaseRows) {
+      if (!lease.worker_id || !lease.capability_key || lease.capability_version === null) continue;
+      leases.push({
+        instanceId: lease.worker_id,
+        ref: `${lease.capability_key}@${lease.capability_version}`,
+      });
+    }
+    const expectedDigests: Record<string, string> = {};
+    if (this.capabilities.has(ref)) {
+      const contract = this.capabilities.getByRef(ref);
+      for (const format of ['execution-v2', 'full-v1']) {
+        const digest = contractDigestFor(contract, format);
+        if (digest) expectedDigests[format] = digest;
+      }
+    }
+    const result = evaluateCapabilityEligibility({
+      ref,
+      expectedDigests,
+      sessions,
+      leases,
+      nowMs,
+    });
+    return {
+      ref,
+      observedAt: nowIso,
+      dispatchable: result.dispatchable,
+      reason: result.reason,
+      candidates: sessions.length,
+      ready: result.readyInstances,
+      availableSlots: result.availableSlots,
+      excluded: result.excluded,
+    };
+  }
+
+  private createReconciliationItems(
+    task: TaskRow,
+    process: ProcessRow,
+    context: { reason: string; capabilityRef: string; effects: unknown },
+    at: string,
+  ): string[] {
+    const itemIds: string[] = [];
+    const insert = (kind: string, reason: string, evidence: unknown) => {
+      const itemId = `rec_${randomUUID()}`;
+      this.db
+        .prepare(
+          `INSERT INTO reconciliation_items
+            (item_id, environment, tenant_id, app_id, process_id, task_id, attempt,
+             operation_id, capability_key, capability_version, kind, reason,
+             evidence_json, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)`,
+        )
+        .run(
+          itemId,
+          this.environment,
+          task.tenant_id,
+          task.app_id,
+          process.id,
+          task.id,
+          task.attempt,
+          task.operation_id,
+          task.capability_key,
+          task.capability_version,
+          kind,
+          reason,
+          stableJson(evidence),
+          at,
+          at,
+        );
+      itemIds.push(itemId);
+    };
+    insert('OUTCOME_UNKNOWN', context.reason, {
+      capabilityRef: context.capabilityRef,
+      effects: context.effects,
+      deadlineAt: task.deadline_at,
+      timeoutMs: task.timeout_ms,
+      attempt: task.attempt,
+      operationId: task.operation_id,
+    });
+    insert('USAGE_UNKNOWN', 'USAGE_NOT_REPORTED', {
+      capabilityRef: context.capabilityRef,
+      reservedTokens: task.reserved_tokens,
+      usageRecorded: false,
+    });
+    return itemIds;
   }
 
   getProcess(processId: string, ctx: WorkflowContext): {
@@ -1191,13 +1989,44 @@ export class WorkflowRuntime {
       if (process.state !== 'RUNNING') {
         throw conflict('PROCESS_ALREADY_FINALIZED', `process is ${process.state}`);
       }
-      this.releaseProcessReservations(processId);
-      this.db
-        .prepare(
-          `UPDATE tasks SET state = 'CANCELLED', updated_at = ?
-           WHERE process_id = ? AND state IN ('QUEUED', 'LEASED')`,
-        )
-        .run(at, processId);
+      const queuedTasks = this.db
+        .prepare(`SELECT * FROM tasks WHERE process_id = ? AND state = 'QUEUED'`)
+        .all(processId) as unknown as TaskRow[];
+      for (const queued of queuedTasks) {
+        this.chargeReservation(queued, { modelTokens: 0 });
+        this.db
+          .prepare(
+            `UPDATE tasks SET state = 'CANCELLED', reserved_tokens = 0, updated_at = ?
+             WHERE id = ? AND state = 'QUEUED'`,
+          )
+          .run(at, queued.id);
+      }
+      // Legacy leases (no worker session) keep the original immediate cancel
+      // behavior. Session-bound leases may still be running on a worker, so
+      // they keep their slot and reservation until report or deadline.
+      const leasedTasks = this.db
+        .prepare(`SELECT * FROM tasks WHERE process_id = ? AND state = 'LEASED'`)
+        .all(processId) as unknown as TaskRow[];
+      let leasedPending = 0;
+      for (const leased of leasedTasks) {
+        if (leased.session_id) {
+          this.db
+            .prepare(
+              `UPDATE tasks SET cancel_requested_at = ?, updated_at = ?
+               WHERE id = ? AND state = 'LEASED' AND cancel_requested_at IS NULL`,
+            )
+            .run(at, at, leased.id);
+          leasedPending += 1;
+        } else {
+          this.chargeReservation(leased, { modelTokens: 0 });
+          this.db
+            .prepare(
+              `UPDATE tasks SET state = 'CANCELLED', reserved_tokens = 0, updated_at = ?
+               WHERE id = ? AND state = 'LEASED'`,
+            )
+            .run(at, leased.id);
+        }
+      }
       this.db
         .prepare(
           `UPDATE processes SET state = 'CANCELLED', current_step = NULL, error_json = ?, updated_at = ?
@@ -1208,7 +2037,17 @@ export class WorkflowRuntime {
           at,
           processId,
         );
-      this.addEvent(processId, ctx, 'process.cancelled', { reason }, at);
+      this.addEvent(
+        processId,
+        ctx,
+        'process.cancelled',
+        {
+          reason,
+          cancelledQueuedTasks: queuedTasks.map((task) => task.id),
+          leasedTasksPending: leasedPending,
+        },
+        at,
+      );
       return mapProcess(this.getProcessRow(processId)!);
     });
   }

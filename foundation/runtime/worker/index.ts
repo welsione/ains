@@ -1,4 +1,5 @@
 export * from './loop.js';
+export * from './session-loop.js';
 
 import type { CapabilityRegistry } from '../contracts/capabilities.js';
 import type { WorkerLoopOptions, WorkerTaskExecutor } from './loop.js';

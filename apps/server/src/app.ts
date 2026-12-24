@@ -28,11 +28,17 @@ import type {
   CapabilityRegistry as GovernanceCapabilityRegistry,
   HeartbeatStore,
   GovernanceRoutesRegistrar,
+  ServiceCatalog,
   ServiceNodeView,
   TaskStatsProvider,
 } from '../../../modules/governance/backend/public.js';
 import type {
+  LocalWorkerIdentityConfig,
+  PolicyManagementService as PlatformPolicyManagementService,
   RegisterOrchestrationRoutes,
+  ReleaseManifest,
+  RuntimePolicies as PlatformRuntimePolicies,
+  WorkerSessionService,
   WorkflowRegistry,
   WorkflowRuntime,
 } from '../../../modules/orchestration/backend/public.js';
@@ -53,6 +59,10 @@ export interface RootAppOptions {
   modelTokenBudgets?: Record<string, number>;
   defaultModelTokenBudget?: number;
   now?: () => Date;
+  environment?: string;
+  queueWaitMs?: number;
+  releases?: ReleaseManifest[];
+  workerIdentity?: LocalWorkerIdentityConfig;
   modules: readonly RegistryModuleEntry[];
 }
 
@@ -67,6 +77,9 @@ export interface RootApp {
   heartbeatStore: HeartbeatStore;
   taskStats: TaskStatsProvider;
   assets: GeneratedModuleAssets;
+  sessions: WorkerSessionService;
+  policies: PlatformRuntimePolicies;
+  management: PlatformPolicyManagementService;
 }
 
 function moduleEntry(modules: readonly RegistryModuleEntry[], id: string): Record<string, unknown> {
@@ -93,12 +106,22 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
 
   const ensureGovernanceSchema = governanceEntry.ensureGovernanceSchema as (db: DatabaseConnection) => void;
   const createHeartbeatStore = governanceEntry.createHeartbeatStore as (db: DatabaseConnection) => HeartbeatStore;
+  const loadServiceDescriptions = governanceEntry.loadServiceDescriptions as (dirs: string | string[]) => ServiceCatalog;
   const buildServiceNodes = governanceEntry.buildServiceNodes as (options: {
     capabilities: { list(): unknown[] };
     taskStats: TaskStatsProvider;
     heartbeatStore: HeartbeatStore;
     context: WorkflowContext;
-  }) => { items: Array<Pick<ServiceNodeView, 'serviceId' | 'title' | 'status'>> };
+    now?: Date;
+    services?: ServiceCatalog;
+    extraOnlineRefs?: string[];
+  }) => {
+    items: Array<
+      Pick<ServiceNodeView, 'serviceId' | 'title' | 'status'> & {
+        capabilities: Array<{ ref: string; online: boolean }>;
+      }
+    >;
+  };
   const CapabilityRegistryCtor = governanceEntry.CapabilityRegistry as new (
     contracts: ContractRegistry,
     dirs: string | string[],
@@ -123,10 +146,44 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     heartbeatStore: HeartbeatStore;
     modelTokenBudgets?: Record<string, number>;
     defaultModelTokenBudget?: number;
+    queueWaitMs?: number;
+    environment?: string;
+    policies?: PlatformRuntimePolicies;
     now?: () => Date;
   }) => WorkflowRuntime;
   const createTaskStatsProvider = orchestrationEntry.createTaskStatsProvider as (db: DatabaseConnection) => TaskStatsProvider;
   const registerOrchestrationRoutes = orchestrationEntry.registerOrchestrationRoutes as RegisterOrchestrationRoutes;
+  const WorkerSessionServiceCtor = orchestrationEntry.WorkerSessionService as new (options: {
+    db: DatabaseConnection;
+    contracts: ContractRegistry;
+    capabilities: GovernanceCapabilityRegistry;
+    environment?: string;
+    now?: () => Date;
+    identity?: LocalWorkerIdentityConfig;
+    releases?: ReleaseManifest[];
+    policies?: PlatformRuntimePolicies;
+  }) => WorkerSessionService;
+  const RuntimePoliciesCtor = orchestrationEntry.RuntimePolicies as new (options: {
+    db: DatabaseConnection;
+    environment?: string;
+    now?: () => Date;
+  }) => PlatformRuntimePolicies;
+  const PolicyManagementServiceCtor = orchestrationEntry.PolicyManagementService as new (options: {
+    db: DatabaseConnection;
+    environment?: string;
+    now?: () => Date;
+    policies: PlatformRuntimePolicies;
+    capabilities: GovernanceCapabilityRegistry;
+    registry: WorkflowRegistry;
+    sessions?: WorkerSessionService;
+  }) => PlatformPolicyManagementService;
+  const buildLocalReleaseManifest = orchestrationEntry.buildLocalReleaseManifest as (
+    capabilities: unknown[],
+    options?: { releaseId?: string; build?: string },
+  ) => ReleaseManifest;
+  const defaultLocalWorkerIdentity = orchestrationEntry.defaultLocalWorkerIdentity as (
+    env?: NodeJS.ProcessEnv,
+  ) => LocalWorkerIdentityConfig;
   const workflowContextForResponse = orchestrationEntry.workflowContextForResponse as (definition: { id: string; version: number }) => unknown;
 
   const db = openDatabaseConnection(dbPath);
@@ -142,6 +199,12 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
   );
   const heartbeatStore = createHeartbeatStore(db);
   const taskStats = createTaskStatsProvider(db);
+  const environment = options.environment ?? process.env.AINS_ENVIRONMENT ?? 'local';
+  const policies = new RuntimePoliciesCtor({
+    db,
+    environment,
+    now: options.now,
+  });
   const runtime = new WorkflowRuntimeCtor({
     db,
     registry,
@@ -150,14 +213,48 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     heartbeatStore,
     modelTokenBudgets: options.modelTokenBudgets,
     defaultModelTokenBudget: options.defaultModelTokenBudget,
+    queueWaitMs: options.queueWaitMs,
+    environment,
+    policies,
     now: options.now,
+  });
+  const serviceCatalog = loadServiceDescriptions(assets.serviceDirs);
+  const releases = options.releases ?? [buildLocalReleaseManifest(capabilities.list())];
+  const workerIdentity =
+    options.workerIdentity ?? defaultLocalWorkerIdentity(process.env);
+  const sessions = new WorkerSessionServiceCtor({
+    db,
+    contracts,
+    capabilities,
+    environment,
+    now: options.now,
+    identity: workerIdentity,
+    releases,
+    policies,
+  });
+  const management = new PolicyManagementServiceCtor({
+    db,
+    environment,
+    now: options.now,
+    policies,
+    capabilities,
+    registry,
+    sessions,
   });
 
   const app = Fastify({ logger: options.logger ?? false });
   await app.register(cors, {
     origin: true,
-    allowedHeaders: ['content-type', 'x-tenant-id', 'x-app-id', 'x-user-id'],
-    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: [
+      'content-type',
+      'x-tenant-id',
+      'x-app-id',
+      'x-user-id',
+      'x-worker-principal',
+      'x-worker-token',
+      'authorization',
+    ],
+    methods: ['GET', 'POST', 'PUT', 'OPTIONS'],
   });
   installHttpErrorHandler(app);
 
@@ -191,7 +288,15 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
   });
 
   const registerGovernanceRoutes = governanceEntry.registerGovernanceRoutes as GovernanceRoutesRegistrar;
-  registerGovernanceRoutes(app, { capabilities, taskStats, heartbeatStore, workflows: registry });
+  registerGovernanceRoutes(app, {
+    capabilities,
+    taskStats,
+    heartbeatStore,
+    workflows: registry,
+    now: options.now,
+    services: serviceCatalog,
+    onlineRefs: (context) => sessions.onlineRefs(context),
+  });
 
   registerOrchestrationRoutes(app, {
     runtime,
@@ -199,18 +304,27 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     contracts,
     capabilities,
     db,
+    sessions,
+    management,
     serviceNodes: (context) => {
       const view = buildServiceNodes({
         capabilities,
         taskStats,
         heartbeatStore,
         context,
+        now: options.now?.(),
+        services: serviceCatalog,
+        extraOnlineRefs: sessions.onlineRefs(context),
       });
       return {
         items: view.items.map((node) => ({
           serviceId: node.serviceId,
           title: node.title,
           status: node.status,
+          capabilities: node.capabilities.map((capability) => ({
+            ref: capability.ref,
+            online: capability.online,
+          })),
         })),
       };
     },
@@ -255,5 +369,8 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     heartbeatStore,
     taskStats,
     assets,
+    sessions,
+    policies,
+    management,
   };
 }

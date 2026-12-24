@@ -80,6 +80,28 @@ export async function apiPost<T>(path: string, payload: unknown): Promise<T> {
   return parse<T>(response);
 }
 
+export async function apiRequest<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
+): Promise<T> {
+  const method = options.method ?? 'GET';
+  const requestHeaders: Record<string, string> = {
+    ...headers,
+    ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+    ...(options.headers ?? {}),
+  };
+  const response = await fetch(appUrl(path), {
+    method,
+    headers: requestHeaders,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  return parse<T>(response);
+}
+
 export function apiPageSchema(pageId: string): Promise<{
   pageId: string;
   schemaVersion: number;

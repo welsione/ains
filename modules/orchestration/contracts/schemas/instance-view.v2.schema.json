@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/instance-view.v2.json",
+  "title": "InstanceViewV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "instanceId",
+    "sessionId",
+    "bootId",
+    "releaseId",
+    "generation",
+    "state",
+    "online",
+    "heartbeatAgeMs",
+    "lastSeenAt",
+    "registeredAt",
+    "closedAt",
+    "maxConcurrency",
+    "freeSlots",
+    "activeLeases",
+    "remainingSlots",
+    "serviceIds",
+    "bindings"
+  ],
+  "properties": {
+    "instanceId": { "type": "string", "minLength": 1 },
+    "sessionId": { "type": "string", "minLength": 1 },
+    "bootId": { "type": "string", "minLength": 1 },
+    "releaseId": { "type": "string", "minLength": 1 },
+    "generation": { "type": "integer", "minimum": 1 },
+    "state": { "type": "string", "enum": ["STARTING", "ONLINE", "STALE", "EXPIRED", "REPLACED", "CLOSED"] },
+    "online": { "type": "boolean" },
+    "heartbeatAgeMs": { "type": "integer", "minimum": 0 },
+    "lastSeenAt": { "type": ["string", "null"] },
+    "registeredAt": { "type": "string" },
+    "closedAt": { "type": ["string", "null"] },
+    "maxConcurrency": { "type": "integer", "minimum": 1 },
+    "freeSlots": { "type": "integer", "minimum": 0 },
+    "activeLeases": { "type": "integer", "minimum": 0 },
+    "remainingSlots": { "type": "integer", "minimum": 0 },
+    "serviceIds": { "type": "array", "items": { "type": "string" } },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "key",
+          "version",
+          "serviceId",
+          "readiness",
+          "reason",
+          "localConcurrency",
+          "eligible",
+          "blockedReasons",
+          "remainingSlots"
+        ],
+        "properties": {
+          "ref": { "type": "string" },
+          "key": { "type": "string" },
+          "version": { "type": "integer", "minimum": 1 },
+          "serviceId": { "type": ["string", "null"] },
+          "readiness": { "type": "string", "enum": ["UNKNOWN", "READY", "NOT_READY"] },
+          "reason": { "type": ["string", "null"] },
+          "localConcurrency": { "type": "integer", "minimum": 1 },
+          "eligible": { "type": "boolean" },
+          "blockedReasons": { "type": "array", "items": { "type": "string" } },
+          "remainingSlots": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

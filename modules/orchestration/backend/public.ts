@@ -65,6 +65,63 @@ export {
   readTaskPage,
   TaskQueryError,
 } from './observations.js';
+export {
+  PolicyManagementService,
+} from './management.js';
+export type {
+  CapabilityCatalogLookup,
+  ChangeAction,
+  PolicyManagementOptions,
+} from './management.js';
+export { RuntimePolicies } from './policies.js';
+export type {
+  LifecycleRecord,
+  LifecycleState,
+  PolicyRow,
+  PolicyRowType,
+  PolicyTargetType,
+  PauseLayer,
+} from './policies.js';
+export { WorkerSessionService, defaultLocalWorkerIdentity } from './sessions.js';
+export type {
+  AuthenticatedWorker,
+  HeartbeatResponse,
+  LocalWorkerIdentityConfig,
+  LocalWorkerPrincipal,
+  SessionServiceOptions,
+  WorkerScope,
+} from './sessions.js';
+export {
+  HEARTBEAT_EXPIRE_TTL_MS,
+  HEARTBEAT_INTERVAL_MS,
+  HEARTBEAT_ONLINE_TTL_MS,
+  evaluateCapabilityEligibility,
+  sessionRuntimeState,
+} from './eligibility.js';
+export type {
+  CapabilityEligibility,
+  CapabilityPolicySnapshot,
+  EligibilityBinding,
+  EligibilityLease,
+  EligibilityReadiness,
+  EligibilitySession,
+  SessionEligibility,
+  SessionRuntime,
+  SessionRuntimeState,
+} from './eligibility.js';
+export {
+  buildLocalReleaseManifest,
+  resolveReleaseBinding,
+} from './releases.js';
+export type {
+  ReleaseBinding,
+  ReleaseDigestFormat,
+  ReleaseManifest,
+} from './releases.js';
+export {
+  validateFullCapabilityRefs,
+  validateLegacyTaskTypes,
+} from './task-selectors.js';
 export type {
   AttemptFacts,
   HistoricalEdge,

@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/worker-heartbeat.v2.json",
+  "title": "WorkerHeartbeatV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["generation", "seq", "freeSlots"],
+  "properties": {
+    "generation": { "type": "integer", "minimum": 1 },
+    "seq": { "type": "integer", "minimum": 1 },
+    "freeSlots": { "type": "integer", "minimum": 0 },
+    "bindings": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref", "readiness"],
+        "properties": {
+          "ref": { "type": "string", "minLength": 1 },
+          "readiness": { "type": "string", "enum": ["UNKNOWN", "READY", "NOT_READY"] },
+          "reason": { "type": ["string", "null"] },
+          "localConcurrency": { "type": "integer", "minimum": 1, "maximum": 1024 }
+        }
+      }
+    }
+  }
+}

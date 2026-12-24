@@ -1,13 +1,3 @@
 {
-  "appId": "ains-demo",
-  "moduleRoots": [
-    "modules",
-    "examples/order-analysis/modules"
-  ],
-  "modules": [
-    "governance",
-    "orchestration",
-    "orders",
-    "profile"
-  ]
+  "appId": "ains-demo"
 }

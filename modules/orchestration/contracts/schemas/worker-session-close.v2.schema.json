@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/worker-session-close.v2.json",
+  "title": "WorkerSessionCloseV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["generation"],
+  "properties": {
+    "generation": { "type": "integer", "minimum": 1 },
+    "reason": { "type": "string", "maxLength": 500 }
+  }
+}

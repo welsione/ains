@@ -57,8 +57,6 @@ export function ensureOrchestrationSchema(db: DatabaseConnection): void {
       ON tasks (tenant_id, app_id, created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_tasks_scope_state_created
       ON tasks (tenant_id, app_id, state, created_at DESC, id DESC);
-    CREATE INDEX IF NOT EXISTS idx_tasks_scope_capability_created
-      ON tasks (tenant_id, app_id, capability_key, capability_version, created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_tasks_scope_worker_created
       ON tasks (tenant_id, app_id, worker_id, created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_tasks_scope_updated
@@ -97,6 +95,172 @@ export function ensureOrchestrationSchema(db: DatabaseConnection): void {
       reserved INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (tenant_id, app_id, resource)
     );
+
+    CREATE TABLE IF NOT EXISTS worker_sessions (
+      session_id TEXT PRIMARY KEY,
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      instance_id TEXT NOT NULL,
+      boot_id TEXT NOT NULL,
+      release_id TEXT NOT NULL,
+      principal_id TEXT NOT NULL,
+      storage_scope TEXT NOT NULL DEFAULT 'local',
+      generation INTEGER NOT NULL,
+      max_concurrency INTEGER NOT NULL,
+      free_slots INTEGER NOT NULL,
+      registration_digest TEXT NOT NULL,
+      last_seq INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      registered_at TEXT NOT NULL,
+      last_seen_at TEXT,
+      closed_at TEXT,
+      replaced_by TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE (environment, tenant_id, app_id, instance_id, generation)
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_sessions_active_instance
+      ON worker_sessions (environment, tenant_id, app_id, instance_id)
+      WHERE status = 'ACTIVE';
+
+    CREATE INDEX IF NOT EXISTS idx_worker_sessions_scope
+      ON worker_sessions (environment, tenant_id, app_id, instance_id, generation DESC);
+
+    CREATE TABLE IF NOT EXISTS session_capabilities (
+      session_id TEXT NOT NULL REFERENCES worker_sessions(session_id),
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      ref TEXT NOT NULL,
+      capability_key TEXT NOT NULL,
+      capability_version INTEGER NOT NULL,
+      digest_format TEXT NOT NULL,
+      contract_digest TEXT NOT NULL,
+      readiness TEXT NOT NULL DEFAULT 'UNKNOWN',
+      reason TEXT,
+      local_concurrency INTEGER,
+      PRIMARY KEY (session_id, ref)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_session_capabilities_scope_ref
+      ON session_capabilities (environment, tenant_id, app_id, ref);
+
+    CREATE TABLE IF NOT EXISTS management_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL UNIQUE,
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      target_type TEXT,
+      target_id TEXT,
+      reason TEXT,
+      before_json TEXT,
+      after_json TEXT,
+      trace_id TEXT NOT NULL,
+      occurred_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_management_events_scope
+      ON management_events (environment, tenant_id, app_id, occurred_at DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS reconciliation_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id TEXT NOT NULL UNIQUE,
+      environment TEXT NOT NULL DEFAULT 'local',
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      process_id TEXT NOT NULL,
+      task_id TEXT NOT NULL,
+      attempt INTEGER NOT NULL,
+      operation_id TEXT,
+      capability_key TEXT,
+      capability_version INTEGER,
+      kind TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      evidence_json TEXT,
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_reconciliation_scope
+      ON reconciliation_items (environment, tenant_id, app_id, status, created_at DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_reconciliation_task
+      ON reconciliation_items (task_id, attempt);
+
+    CREATE TABLE IF NOT EXISTS request_receipts (
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      principal_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      request_digest TEXT NOT NULL,
+      response_json TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (environment, tenant_id, app_id, principal_id, action, request_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS policy_scopes (
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (environment, tenant_id, app_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS runtime_policies (
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      paused INTEGER NOT NULL DEFAULT 0,
+      draining INTEGER NOT NULL DEFAULT 0,
+      updated_revision INTEGER NOT NULL DEFAULT 0,
+      actor TEXT NOT NULL,
+      reason TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (environment, tenant_id, app_id, target_type, target_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_runtime_policies_scope
+      ON runtime_policies (environment, tenant_id, app_id, target_type);
+
+    CREATE TABLE IF NOT EXISTS capability_lifecycle (
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      ref TEXT NOT NULL,
+      lifecycle TEXT NOT NULL,
+      updated_revision INTEGER NOT NULL DEFAULT 0,
+      actor TEXT NOT NULL,
+      reason TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (environment, tenant_id, app_id, ref)
+    );
+
+    CREATE TABLE IF NOT EXISTS change_previews (
+      preview_id TEXT PRIMARY KEY,
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      params_json TEXT NOT NULL,
+      base_revision INTEGER NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Migration for databases created by the previous demo version.
@@ -107,6 +271,18 @@ export function ensureOrchestrationSchema(db: DatabaseConnection): void {
   ensureColumn(db, 'tasks', 'execution_json', 'TEXT');
   ensureColumn(db, 'tasks', 'usage_json', 'TEXT');
   ensureColumn(db, 'tasks', 'reserved_tokens', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'tasks', 'session_id', 'TEXT');
+  ensureColumn(db, 'tasks', 'lease_token_hash', 'TEXT');
+  ensureColumn(db, 'tasks', 'report_digest', 'TEXT');
+  ensureColumn(db, 'tasks', 'queue_deadline_at', 'TEXT');
+  ensureColumn(db, 'tasks', 'storage_scope', 'TEXT');
+  ensureColumn(db, 'tasks', 'cancel_requested_at', 'TEXT');
+  ensureColumn(db, 'tasks', 'last_diagnosis_json', 'TEXT');
+  ensureColumn(db, 'worker_sessions', 'storage_scope', "TEXT NOT NULL DEFAULT 'local'");
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_tasks_scope_capability_created
+      ON tasks (tenant_id, app_id, capability_key, capability_version, created_at DESC, id DESC);
+  `);
   ensureColumn(db, 'events', 'event_id', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'events', 'schema_version', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(db, 'events', 'occurred_at', "TEXT NOT NULL DEFAULT ''");

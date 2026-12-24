@@ -213,6 +213,24 @@ export function CatalogPage({ host }: Props) {
                     </span>
                   </div>
 
+                  <div className="catalog-detail-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      data-testid="catalog-open-operations"
+                      onClick={() => {
+                        try {
+                          window.sessionStorage.setItem('ains.operation.ref', selected.ref);
+                        } catch {
+                          // ignore storage errors
+                        }
+                        window.location.hash = 'page:governance:operations';
+                      }}
+                    >
+                      查看运行影响与操作
+                    </button>
+                  </div>
+
                   <div className="field-table-grid">
                     <div>
                       <h4>需要的输入</h4>

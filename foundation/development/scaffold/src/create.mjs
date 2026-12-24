@@ -150,12 +150,17 @@ export function createProject(options) {
   const title = options.title?.trim() || titleize(packageName);
   const extraFiles = [];
 
+  // The public checkout ships the platform without the optional local demo.
+  const noExamples = options.noExamples || (
+    templateDir === path.join(REPO_ROOT, 'templates', 'application') &&
+    !fs.existsSync(path.join(REPO_ROOT, 'examples/order-analysis/modules'))
+  );
   const delivered = copyDelivery({
     templateDir,
     targetDir,
     packageName,
     title,
-    noExamples: options.noExamples,
+    noExamples,
     decorate(stageDir) {
       if (!delivery) return;
       if (delivery.localKit === true) {
@@ -164,7 +169,7 @@ export function createProject(options) {
         const copied = copyLocalKit(kitDir, path.join(stageDir, 'vendor', 'ains'));
         extraFiles.push(...copied.map((file) => `vendor/ains/${file}`));
       }
-      if (options.noExamples) {
+      if (noExamples) {
         const configFile = path.join(stageDir, 'ains.config.json');
         const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
         config.modules = config.modules.filter(id => !delivery.modules.includes(id));

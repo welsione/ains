@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/governance/services-response.v2.json",
+  "title": "ServicesResponseV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["observedAt", "items", "summary"],
+  "properties": {
+    "observedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/governance/service-view.v2.json"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "serviceCount",
+        "queuedTasks",
+        "backoffTasks",
+        "leasedTasks",
+        "expiredTasks",
+        "activeTasks"
+      ],
+      "properties": {
+        "serviceCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queuedTasks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "backoffTasks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "leasedTasks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expiredTasks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activeTasks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

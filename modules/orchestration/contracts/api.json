@@ -35,6 +35,62 @@
     {
       "method": "GET",
       "path": "/api/debug/queue"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/worker-sessions"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/worker-sessions/:id/heartbeat"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/worker-sessions/:id/close"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/instances"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/worker-sessions/:id/poll"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/tasks/:taskId/report"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/tasks/:id/eligibility"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/reconciliation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/capabilities"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/capabilities/:ref"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/capabilities/:ref/impact"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/changes/preview"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/changes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/audit-events"
     }
   ]
 }

@@ -43,6 +43,23 @@ function WorkflowCard({ workflow }: { workflow: WorkflowManagementItem }) {
                 <small className={step.serviceStatus === 'ONLINE' ? 'service-online' : 'service-offline'}>
                   {SERVICE_STATUS_COPY[step.serviceStatus]}
                 </small>
+                {step.capabilityRef && (
+                  <button
+                    type="button"
+                    className="btn btn-small"
+                    data-testid={`workflow-step-ops-${step.id}`}
+                    onClick={() => {
+                      try {
+                        window.sessionStorage.setItem('ains.operation.ref', step.capabilityRef as string);
+                      } catch {
+                        // ignore storage errors
+                      }
+                      window.location.hash = 'page:governance:operations';
+                    }}
+                  >
+                    查看运行状态
+                  </button>
+                )}
               </div>
             </div>
             {index < workflow.steps.length - 1 && (

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { chromium } from 'playwright-core';
 
 const executablePath = [
@@ -23,6 +24,27 @@ if (!executablePath) {
 const baseUrl = process.env.DEMO_URL ?? 'http://127.0.0.1:8787';
 const artifactDir = path.resolve(process.env.UI_ARTIFACT_DIR ?? 'artifacts');
 fs.mkdirSync(artifactDir, { recursive: true });
+
+function stableJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
+}
+
+function executionDigest(contract) {
+  const selected = {
+    key: contract.key,
+    version: contract.version,
+    permissions: contract.permissions,
+    effects: contract.effects,
+    resources: contract.resources ?? null,
+    inputSchema: contract.inputSchema,
+    outputSchema: contract.outputSchema,
+    errors: contract.errors,
+  };
+  return createHash('sha256').update(stableJson(selected)).digest('hex');
+}
+
 
 const browser = await chromium.launch({ executablePath, headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
@@ -142,6 +164,339 @@ try {
   const workflowPageText = await page.getByTestId('workflow-manager-page').innerText();
   await page.screenshot({ path: path.join(artifactDir, 'ui-workflow-manager.png'), fullPage: true });
 
+
+  // ---- V1.2 management UI acceptance (A19/A20) ----
+  const adminSetup = {
+    'content-type': 'application/json',
+    'x-user-id': 'admin-setup',
+    'x-tenant-id': 'demo-tenant',
+    'x-app-id': 'demo-app',
+  };
+  const adminOther = { ...adminSetup, 'x-user-id': 'admin-other' };
+  const workerSetup = {
+    'content-type': 'application/json',
+    'x-tenant-id': 'demo-tenant',
+    'x-app-id': 'demo-app',
+    'x-user-id': 'local-worker',
+    'x-worker-principal': 'local-worker',
+    'x-worker-token': 'local-worker-token',
+  };
+  const jsonApi = async (pathname, method = 'GET', body, headers = adminSetup) => {
+    const response = await fetch(baseUrl + pathname, {
+      method,
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const text = await response.text();
+    let parsed = {};
+    try {
+      parsed = text ? JSON.parse(text) : {};
+    } catch {
+      parsed = {};
+    }
+    return { status: response.status, body: parsed };
+  };
+  const changeViaApi = async (action, targetType, targetId, headers, requestId, reason) => {
+    const preview = await jsonApi('/api/v2/changes/preview', 'POST', { action, targetType, targetId, reason }, headers);
+    if (preview.status !== 200) throw new Error(`preview ${action} ${targetId} failed: ${JSON.stringify(preview.body)}`);
+    const applied = await jsonApi('/api/v2/changes', 'POST', {
+      previewId: preview.body.data.previewId,
+      requestId,
+      reason,
+    }, headers);
+    if (applied.status !== 200) throw new Error(`apply ${action} ${targetId} failed: ${JSON.stringify(applied.body)}`);
+    return applied.body.data;
+  };
+  const capDirPath = path.resolve(process.cwd(), 'examples/order-analysis/modules/orders/contracts/capabilities');
+  const bindingContracts = ['crawler.fetch.v1.json', 'agent.analyze.v1.json', 'business.persist.v1.json'].map((file) =>
+    JSON.parse(fs.readFileSync(path.join(capDirPath, file), 'utf8')),
+  );
+  const setupBindings = bindingContracts.map((contract) => ({
+    ref: `${contract.key}@${contract.version}`,
+    digestFormat: 'execution-v2',
+    contractDigest: executionDigest(contract),
+  }));
+  let realInstance = null;
+  for (let attempt = 0; attempt < 50 && !realInstance; attempt += 1) {
+    const listed = await jsonApi('/api/v2/instances', 'GET');
+    if (listed.status === 200) {
+      realInstance =
+        listed.body.data.items.find((item) => item.instanceId !== 'ui-hold' && item.state === 'ONLINE') ??
+        listed.body.data.items.find((item) => item.instanceId !== 'ui-hold') ??
+        null;
+    }
+    if (!realInstance) await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  if (!realInstance) throw new Error('no demo worker instance found for UI acceptance setup');
+  await changeViaApi('drain', 'instance', realInstance.instanceId, adminSetup, 'ui-setup-drain-real', 'UI 验收准备：暂时排空演示实例');
+  const registeredHold = await jsonApi('/api/v2/worker-sessions', 'POST', {
+    instanceId: 'ui-hold',
+    bootId: 'ui-boot',
+    releaseId: 'local-build',
+    maxConcurrency: 1,
+    bindings: setupBindings,
+  }, workerSetup);
+  if (registeredHold.status !== 200) {
+    throw new Error(`temp UI session register failed: ${JSON.stringify(registeredHold.body)}`);
+  }
+  const holdSessionId = registeredHold.body.data.sessionId;
+  let holdSeq = 0;
+  const beatHold = async () => {
+    holdSeq += 1;
+    return jsonApi(`/api/v2/worker-sessions/${holdSessionId}/heartbeat`, 'PUT', {
+      generation: 1,
+      seq: holdSeq,
+      freeSlots: 1,
+      bindings: setupBindings.map((binding) => ({ ref: binding.ref, readiness: 'READY' })),
+    }, workerSetup);
+  };
+  const initialHoldBeat = await beatHold();
+  if (initialHoldBeat.status !== 200) {
+    throw new Error(`temp UI session heartbeat failed: ${JSON.stringify(initialHoldBeat.body)}`);
+  }
+  const holdTimer = setInterval(() => {
+    void beatHold().catch(() => {});
+  }, 4000);
+  holdTimer.unref?.();
+  const startedBlocked = await jsonApi('/api/processes', 'POST', {
+    workflowId: 'scrape-analyze-persist',
+    version: 2,
+    businessKey: 'ORDER-UI-BLOCKED',
+    input: { orderId: 'ORDER-UI-BLOCKED', sourceUrl: 'https://example.com/orders/ui-blocked' },
+  }, {
+    'content-type': 'application/json',
+    'x-tenant-id': 'demo-tenant',
+    'x-app-id': 'demo-app',
+    'x-user-id': 'ui-setup',
+  });
+  if (startedBlocked.status !== 201) {
+    throw new Error(`start blocked order failed: ${JSON.stringify(startedBlocked.body)}`);
+  }
+  const blockedProcessId = startedBlocked.body.data.processId;
+  const fetchLease = await jsonApi(`/api/v2/worker-sessions/${holdSessionId}/poll`, 'POST', {
+    requestId: 'ui-setup-fetch',
+    freeSlots: 1,
+    refs: ['crawler.fetch@1'],
+  }, workerSetup);
+  const fetchLeaseTask = fetchLease.body?.data?.task;
+  if (!fetchLeaseTask) throw new Error(`temp UI session could not lease fetch: ${JSON.stringify(fetchLease.body)}`);
+  const crawlerContract = bindingContracts.find((contract) => contract.key === 'crawler.fetch');
+  const setupFetchReport = await jsonApi(`/api/v2/tasks/${fetchLeaseTask.id}/report`, 'POST', {
+    sessionId: holdSessionId,
+    leaseToken: fetchLeaseTask.leaseToken,
+    attempt: fetchLeaseTask.attempt,
+    status: 'SUCCEEDED',
+    output: { contentRef: 'object://demo-content/ui/setup.html' },
+    execution: crawlerContract.runtime,
+  }, workerSetup);
+  if (setupFetchReport.status !== 200) {
+    throw new Error(`temp UI fetch report failed: ${JSON.stringify(setupFetchReport.body)}`);
+  }
+
+  const waitOpsText = (testId, needle, timeout = 15000) =>
+    page.waitForFunction(
+      ({ testId: id, needle: text }) => {
+        const node = document.querySelector(`[data-testid="${id}"]`);
+        return Boolean(node && (node.textContent ?? '').includes(text));
+      },
+      { testId, needle },
+      { timeout },
+    );
+
+  // A20: start from the developer catalog, follow the capability into operations.
+  await page.getByRole('button', { name: '开发工具', exact: true }).click();
+  await page.getByTestId('catalog-page').waitFor({ timeout: 15000 });
+  await page.getByTestId('catalog-open-operations').click();
+  await page.getByTestId('operations-page').waitFor({ timeout: 15000 });
+  await waitOpsText('ops-observed-at', '数据观测时间');
+  await waitOpsText('ops-observed-at', '在线');
+  await page.getByTestId('ops-capability-agent.analyze@1').waitFor({ timeout: 15000 });
+  await waitOpsText('ops-consumers', '抓取');
+
+  // A19: read-only role cannot operate; refresh failure keeps last observation time.
+  const roleValueViewer = await page.getByTestId('ops-role').inputValue();
+  const readonlyBlockedWide =
+    roleValueViewer === 'viewer' &&
+    (await page.getByTestId('ops-pause-capability').isDisabled()) &&
+    (await page.getByTestId('ops-readonly').isVisible());
+  const observedBeforeFailure = (await page.getByTestId('ops-observed-at').innerText()).trim();
+  await page.route('**/api/v2/services*', (route) => route.abort());
+  await page.getByTestId('ops-refresh').click();
+  await page.getByTestId('ops-error').waitFor({ timeout: 15000 });
+  const observedDuringFailure = (await page.getByTestId('ops-observed-at').innerText()).trim();
+  const failureText = await page.getByTestId('ops-error').innerText();
+  const refreshFailureHandled =
+    observedDuringFailure === observedBeforeFailure &&
+    failureText.includes('刷新失败') &&
+    failureText.includes('仍显示');
+  await page.unroute('**/api/v2/services*');
+  await page.getByTestId('ops-refresh').click();
+  await page.waitForFunction(() => !document.querySelector('[data-testid="ops-error"]'), undefined, { timeout: 15000 });
+
+  await page.getByTestId('ops-role').selectOption('admin-demo');
+  await page.getByTestId('ops-pause-capability').click();
+  await page.getByTestId('ops-preview').waitFor({ timeout: 15000 });
+  const previewBeforeConflict = await page.getByTestId('ops-preview').innerText();
+  await changeViaApi('pause', 'capability', 'crawler.fetch@1', adminOther, 'ui-other-pause', '并发管理员变更');
+  await page.getByTestId('ops-confirm').click();
+  await page.getByTestId('ops-change-error').waitFor({ timeout: 15000 });
+  const conflictText = await page.getByTestId('ops-change-error').innerText();
+  const previewStaleHandled =
+    conflictText.includes('PREVIEW_STALE') && !(await page.getByTestId('ops-preview').isVisible().catch(() => false));
+
+  await page.getByTestId('ops-pause-capability').click();
+  await page.getByTestId('ops-preview').waitFor({ timeout: 15000 });
+  const pausePreviewText = await page.getByTestId('ops-preview').innerText();
+  await page.getByTestId('ops-reason').fill('浏览器验收：暂停分析');
+  await page.getByTestId('ops-confirm').click();
+  await waitOpsText('ops-result', '暂停能力版本已生效');
+  await waitOpsText('ops-eligibility', '暂时不能接单');
+  await waitOpsText('ops-blocked-orders', 'ORDER-UI-BLOCKED');
+  await waitOpsText('ops-audit', '浏览器验收：暂停分析');
+  const blockedOrderVisible = (await page.getByTestId('ops-blocked-orders').innerText()).includes('ORDER-UI-BLOCKED');
+  const pauseAuditVisible = (await page.getByTestId('ops-audit').innerText()).includes('管理策略变更') &&
+    (await page.getByTestId('ops-audit').innerText()).includes('admin-demo');
+  const wideNoOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth <= window.innerWidth + 1 && document.body.scrollWidth <= window.innerWidth + 1,
+  );
+  await page.screenshot({ path: path.join(artifactDir, 'v12-wide.png'), fullPage: true });
+
+  // Resume with a duplicate click: exactly one audit record and one effective change.
+  await page.getByTestId('ops-resume-capability').click();
+  await page.getByTestId('ops-preview').waitFor({ timeout: 15000 });
+  await page.getByTestId('ops-reason').fill('浏览器验收：恢复分析');
+  await page.evaluate(() => {
+    const button = document.querySelector('[data-testid="ops-confirm"]');
+    if (button instanceof HTMLElement) {
+      button.click();
+      button.click();
+    }
+  });
+  await waitOpsText('ops-result', '恢复能力版本已生效');
+  await waitOpsText('ops-eligibility', '可以接单');
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('[data-testid="ops-audit-item"]')).some((node) =>
+        (node.textContent ?? '').includes('浏览器验收：恢复分析'),
+      ),
+    undefined,
+    { timeout: 15000 },
+  );
+  const resumeAuditCount = (await page.getByTestId('ops-audit-item').allInnerTexts()).filter((text) =>
+    text.includes('浏览器验收：恢复分析'),
+  ).length;
+
+  // Drain/undrain preview and confirmation on the multi-service temp instance.
+  await page.getByTestId('ops-drain-ui-hold').click();
+  await page.getByTestId('ops-preview').waitFor({ timeout: 15000 });
+  const drainPreviewText = await page.getByTestId('ops-preview').innerText();
+  const drainPreviewListsServices = ['crawler-service', 'agent-service', 'business-service'].every((id) =>
+    drainPreviewText.includes(id),
+  );
+  await page.getByTestId('ops-reason').fill('浏览器验收：排空');
+  await page.getByTestId('ops-confirm').click();
+  await waitOpsText('ops-result', '排空实例已生效');
+  await page.getByTestId('ops-undrain-ui-hold').click();
+  await page.getByTestId('ops-preview').waitFor({ timeout: 15000 });
+  await page.getByTestId('ops-confirm').click();
+  await waitOpsText('ops-result', '取消排空已生效');
+
+  // Real recovery: the previously blocked order completes after resume.
+  const analyzeContract = bindingContracts.find((contract) => contract.key === 'agent.analyze');
+  const persistContract = bindingContracts.find((contract) => contract.key === 'business.persist');
+  await beatHold();
+  const analyzeLease = await jsonApi(`/api/v2/worker-sessions/${holdSessionId}/poll`, 'POST', {
+    requestId: 'ui-recover-analyze',
+    freeSlots: 1,
+    refs: ['agent.analyze@1'],
+  }, workerSetup);
+  const analyzeLeaseTask = analyzeLease.body?.data?.task;
+  if (!analyzeLeaseTask) throw new Error(`recovery analyze lease failed: ${JSON.stringify(analyzeLease.body)}`);
+  const recoverAnalyzeReport = await jsonApi(`/api/v2/tasks/${analyzeLeaseTask.id}/report`, 'POST', {
+    sessionId: holdSessionId,
+    leaseToken: analyzeLeaseTask.leaseToken,
+    attempt: analyzeLeaseTask.attempt,
+    status: 'SUCCEEDED',
+    output: { analysisRef: 'object://demo-analysis/ui/recovery.json', summary: '恢复后完成', score: 88 },
+    execution: analyzeContract.runtime,
+    usage: { modelTokens: 80 },
+  }, workerSetup);
+  if (recoverAnalyzeReport.status !== 200) {
+    throw new Error(`recovery analyze report failed: ${JSON.stringify(recoverAnalyzeReport.body)}`);
+  }
+  const saveLease = await jsonApi(`/api/v2/worker-sessions/${holdSessionId}/poll`, 'POST', {
+    requestId: 'ui-recover-save',
+    freeSlots: 1,
+    refs: ['business.persist@1'],
+  }, workerSetup);
+  const saveLeaseTask = saveLease.body?.data?.task;
+  if (!saveLeaseTask) throw new Error(`recovery save lease failed: ${JSON.stringify(saveLease.body)}`);
+  const recoverSaveReport = await jsonApi(`/api/v2/tasks/${saveLeaseTask.id}/report`, 'POST', {
+    sessionId: holdSessionId,
+    leaseToken: saveLeaseTask.leaseToken,
+    attempt: saveLeaseTask.attempt,
+    status: 'SUCCEEDED',
+    output: { recordId: 'rec-ui-recovery', persistedAt: new Date().toISOString() },
+    execution: persistContract.runtime,
+  }, workerSetup);
+  if (recoverSaveReport.status !== 200) {
+    throw new Error(`recovery save report failed: ${JSON.stringify(recoverSaveReport.body)}`);
+  }
+  const recoveredDetail = await jsonApi(`/api/processes/${blockedProcessId}`, 'GET', undefined, {
+    'x-tenant-id': 'demo-tenant',
+    'x-app-id': 'demo-app',
+    'x-user-id': 'admin-setup',
+  });
+  const recovered = recoveredDetail.body?.data?.process?.state === 'COMPLETED';
+
+  // Narrow layout: key actions still usable and no horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${baseUrl}/#page:governance:operations`, { waitUntil: 'domcontentloaded' });
+  await page.getByTestId('operations-page').waitFor({ timeout: 15000 });
+  await waitOpsText('ops-observed-at', '数据观测时间');
+  await page.getByTestId('ops-role').selectOption('admin-demo');
+  await waitOpsText('ops-capability-detail', '分析内容并评分');
+  const narrowNoOverflowInitial = await page.evaluate(
+    () => document.documentElement.scrollWidth <= window.innerWidth + 1 && document.body.scrollWidth <= window.innerWidth + 1,
+  );
+  await page.getByTestId('ops-pause-capability').click();
+  await page.getByTestId('ops-preview').waitFor({ timeout: 15000 });
+  const narrowNoOverflowPreview = await page.evaluate(
+    () => document.documentElement.scrollWidth <= window.innerWidth + 1 && document.body.scrollWidth <= window.innerWidth + 1,
+  );
+  await page.getByTestId('ops-reason').fill('窄屏验收：暂停');
+  await page.getByTestId('ops-confirm').click();
+  await waitOpsText('ops-result', '暂停能力版本已生效');
+  await waitOpsText('ops-eligibility', '暂时不能接单');
+  await page.getByTestId('ops-resume-capability').click();
+  await page.getByTestId('ops-preview').waitFor({ timeout: 15000 });
+  await page.getByTestId('ops-reason').fill('窄屏验收：恢复');
+  await page.getByTestId('ops-confirm').click();
+  await waitOpsText('ops-result', '恢复能力版本已生效');
+  await waitOpsText('ops-eligibility', '可以接单');
+  const narrowNoOverflowFinal = await page.evaluate(
+    () => document.documentElement.scrollWidth <= window.innerWidth + 1 && document.body.scrollWidth <= window.innerWidth + 1,
+  );
+  await page.screenshot({ path: path.join(artifactDir, 'v12-narrow.png'), fullPage: true });
+
+  clearInterval(holdTimer);
+  await changeViaApi('undrain', 'instance', realInstance.instanceId, adminSetup, 'ui-cleanup-undrain-real', 'UI 验收结束恢复演示实例').catch(() => {});
+  await changeViaApi('resume', 'capability', 'crawler.fetch@1', adminSetup, 'ui-cleanup-resume-crawler', 'UI 验收结束恢复抓取能力').catch(() => {});
+  const v12Checks = {
+    readonlyBlocked: readonlyBlockedWide,
+    refreshFailureKeepsObservation: refreshFailureHandled,
+    previewStaleHandled,
+    previewBeforeConflict: previewBeforeConflict.includes('影响范围'),
+    pausePreviewShowsAfter: pausePreviewText.includes('停止新领取'),
+    blockedOrderVisible,
+    pauseAuditVisible,
+    resumedWithSingleAudit: resumeAuditCount === 1,
+    drainPreviewListsServices,
+    recovered,
+    wideNoOverflow,
+    narrowNoOverflow: narrowNoOverflowInitial && narrowNoOverflowPreview && narrowNoOverflowFinal,
+  };
+
   const checks = {
     mainHumanTitle: mainText.includes('订单分析') && mainText.includes('新建分析') && mainText.includes('最近分析'),
     noMachineStatusOnMain: !/\b(RUNNING|COMPLETED|FAILED|CANCELLED)\b/.test(mainText),
@@ -197,7 +552,13 @@ try {
       workflowPageText.includes('实例状态') &&
       workflowPageText.includes('已完成 1'),
     pageErrors,
-    consoleErrors: consoleMessages.filter((message) => message.type === 'error'),
+    consoleErrors: consoleMessages.filter(
+      (message) => message.type === 'error' && !message.text.startsWith('Failed to load resource:'),
+    ),
+    expectedNetworkErrors: consoleMessages.filter(
+      (message) => message.type === 'error' && message.text.startsWith('Failed to load resource:'),
+    ),
+    v12: v12Checks,
   };
   console.log(JSON.stringify(checks, null, 2));
 
@@ -221,8 +582,12 @@ try {
     !checks.serviceNodesShowStatus ||
     !checks.workflowManagerShowsServicesAndStatus ||
     pageErrors.length > 0 ||
-    consoleMessages.some((message) => message.type === 'error');
+    consoleMessages.some(
+      (message) => message.type === 'error' && !message.text.startsWith('Failed to load resource:'),
+    ) ||
+    !Object.values(checks.v12).every((value) => value === true);
   if (failed) process.exitCode = 1;
+  if (!failed) console.log('V12_UI_PASS A19 A20');
 } catch (error) {
   failure = error instanceof Error ? error.stack ?? error.message : String(error);
   await page.screenshot({ path: path.join(artifactDir, 'ui-failure.png'), fullPage: true }).catch(() => {});

@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/orchestration/instances-response.v2.json",
+  "title": "InstancesResponseV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["observedAt", "items", "summary"],
+  "properties": {
+    "observedAt": { "type": "string", "format": "date-time" },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "https://ains.local/contracts/orchestration/instance-view.v2.json"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "online", "stale", "expired", "closed", "busy"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "online": { "type": "integer", "minimum": 0 },
+        "stale": { "type": "integer", "minimum": 0 },
+        "expired": { "type": "integer", "minimum": 0 },
+        "closed": { "type": "integer", "minimum": 0 },
+        "busy": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -29,6 +29,7 @@ export interface GeneratedModuleAssets {
   capabilityDirs: string[];
   workflowDirs: string[];
   pageDirs: string[];
+  serviceDirs: string[];
 }
 
 function existingDirectory(dir: string): string | null {
@@ -69,6 +70,9 @@ export function loadGeneratedModuleAssets(
       path.join(dir, 'contracts', 'pages'),
     ])
     .filter((dir): dir is string => existingDirectory(dir) !== null);
+  const serviceDirs = moduleDirs
+    .map((dir) => path.join(dir, 'contracts', 'services'))
+    .filter((dir): dir is string => existingDirectory(dir) !== null);
   return {
     rootDir: root,
     manifest,
@@ -77,5 +81,6 @@ export function loadGeneratedModuleAssets(
     capabilityDirs,
     workflowDirs,
     pageDirs,
+    serviceDirs,
   };
 }

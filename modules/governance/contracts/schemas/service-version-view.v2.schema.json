@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/governance/service-version-view.v2.json",
+  "title": "ServiceVersionViewV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ref",
+    "key",
+    "version",
+    "title",
+    "description",
+    "status",
+    "queuedTasks",
+    "backoffTasks",
+    "leasedTasks",
+    "expiredTasks",
+    "activeTasks"
+  ],
+  "properties": {
+    "ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "title": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["ACTIVE", "DEPRECATED"]
+    },
+    "queuedTasks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "backoffTasks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "leasedTasks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "expiredTasks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "activeTasks": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

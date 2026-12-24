@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ains.local/contracts/governance/service-task-counts.v2.json",
+  "title": "ServiceTaskCountsV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "queuedTasks",
+    "backoffTasks",
+    "leasedTasks",
+    "expiredTasks",
+    "activeTasks"
+  ],
+  "properties": {
+    "queuedTasks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "当前可领取但尚未领取的任务数"
+    },
+    "backoffTasks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "已入队但尚未到达可领取时间的任务数"
+    },
+    "leasedTasks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "已被领取且执行租约尚未到期的任务数"
+    },
+    "expiredTasks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "已过等待或执行截止但尚未被扫描处理的任务数"
+    },
+    "activeTasks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "以上四项互斥分组之和，即当前未终结任务数"
+    }
+  }
+}

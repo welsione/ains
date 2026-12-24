@@ -22,6 +22,7 @@ export function openDatabaseConnection(
       ...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs }),
     });
     db.exec('PRAGMA query_only = ON;');
+    db.exec('PRAGMA busy_timeout = 5000;');
     return db;
   }
   if (dbPath !== ':memory:' && options.createDirectory !== false) {
@@ -32,6 +33,7 @@ export function openDatabaseConnection(
   if (dbPath !== ':memory:' && options.journalMode !== false) {
     db.exec('PRAGMA journal_mode = WAL;');
   }
+  db.exec(`PRAGMA busy_timeout = ${Math.max(0, options.timeoutMs ?? 5000)};`);
   return db;
 }
 
@@ -47,7 +49,23 @@ export function ensureColumn(
   }
 }
 
+let savepointSequence = 0;
+
 export function runInTransaction<T>(db: DatabaseConnection, fn: () => T): T {
+  if ((db as unknown as { isTransaction?: boolean }).isTransaction) {
+    savepointSequence += 1;
+    const name = `ains_sp_${savepointSequence}`;
+    db.exec(`SAVEPOINT ${name}`);
+    try {
+      const result = fn();
+      db.exec(`RELEASE ${name}`);
+      return result;
+    } catch (error) {
+      db.exec(`ROLLBACK TO ${name}`);
+      db.exec(`RELEASE ${name}`);
+      throw error;
+    }
+  }
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();
