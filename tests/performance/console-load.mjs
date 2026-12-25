@@ -148,7 +148,8 @@ const report = {
 let root;
 let handle;
 try {
-  root = await buildRootApp({ modules, dbPath, serveStatic: false });
+  // 控制台只读压测关闭 A02 默认 5000ms 后台超时清扫器，避免过期合成任务在采样期间写入业务库。
+  root = await buildRootApp({ modules, dbPath, serveStatic: false, sweepIntervalMs: false });
   root.assets.rootDir = dir;
   const insertStarted = performance.now();
   insertSynthetic(root, new Date());
