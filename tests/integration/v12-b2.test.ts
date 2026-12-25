@@ -17,13 +17,16 @@ import {
   type CatalogWorkflowDefinitionLike,
 } from '../../modules/governance/backend/public.ts';
 import {
+  WorkerSessionService,
   WorkflowRegistry,
   WorkflowRuntime,
+  buildLocalReleaseManifest,
   createTaskStatsProvider,
   ensureOrchestrationSchema,
   loadWorkflowDefinitions,
   registerOrchestrationRoutes,
 } from '../../modules/orchestration/backend/public.ts';
+import { createSessionHandle } from './v2-session-helper.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
@@ -165,6 +168,26 @@ function fixture(t: test.TestContext) {
     now: () => clock,
     defaultModelTokenBudget: 100_000,
   });
+  const principal = {
+    principalId: 'b2-worker',
+    token: 'b2-token',
+    scopes: [{ tenantId: context.tenantId, appId: context.appId }],
+    storageScope: 'shared-store',
+  };
+  const releases = [
+    buildLocalReleaseManifest(capabilities.list(), {
+      releaseId: 'b2-release',
+      build: 'b2-test',
+    }),
+  ];
+  const sessions = new WorkerSessionService({
+    db,
+    contracts,
+    capabilities,
+    now: () => clock,
+    identity: { mode: 'local', principals: [principal] },
+    releases,
+  });
   const app = Fastify({ logger: false });
   installHttpErrorHandler(app);
   registerGovernanceRoutes(app, {
@@ -173,6 +196,7 @@ function fixture(t: test.TestContext) {
     heartbeatStore,
     workflows: registry,
     now: () => clock,
+    onlineRefs: (scope) => sessions.onlineRefs(scope),
   });
   registerOrchestrationRoutes(app, {
     runtime,
@@ -180,6 +204,7 @@ function fixture(t: test.TestContext) {
     contracts,
     capabilities,
     db,
+    sessions,
     serviceNodes: (scope) => {
       const view = buildServiceNodes({
         capabilities,
@@ -187,6 +212,7 @@ function fixture(t: test.TestContext) {
         heartbeatStore,
         context: scope,
         now: clock,
+        extraOnlineRefs: sessions.onlineRefs(scope),
       });
       return {
         items: view.items.map((node) => ({
@@ -229,14 +255,30 @@ function fixture(t: test.TestContext) {
     } | null;
   }
 
+  function sessionHandle(workerId: string, refs: string[]) {
+    return createSessionHandle({
+      sessions,
+      runtime,
+      capabilities,
+      context,
+      principal,
+      releaseId: 'b2-release',
+      refs,
+      instanceId: workerId,
+      bootId: `${workerId}-boot`,
+    });
+  }
+
   return {
     app,
     runtime,
     db,
+    sessions,
     heartbeatStore,
     registry,
     pollRaw,
     poll,
+    sessionHandle,
     nowIso: () => clock.toISOString(),
     advance(ms: number) {
       clock = new Date(clock.getTime() + ms);
@@ -323,13 +365,14 @@ test('A01 同名能力两版本并存时按精确 key@version 领取并跳过不
     ['crawler.fetch@2', 'crawler.fetch@1'],
   );
 
-  const onlyV1 = await h.poll('v1-worker', ['crawler.fetch@1']);
+  const v1Worker = h.sessionHandle('v1-worker', ['crawler.fetch@1']);
+  const onlyV1 = v1Worker.poll(['crawler.fetch@1']);
   assert.ok(onlyV1, 'v1 worker must skip the @2 queue head and claim the @1 task');
   assert.equal(onlyV1.processId, v2.id);
   assert.equal(onlyV1.capabilityVersion, 1);
   assert.equal(onlyV1.taskType, 'crawler.fetch');
 
-  const again = await h.poll('v1-worker', ['crawler.fetch@1']);
+  const again = v1Worker.poll(['crawler.fetch@1']);
   assert.equal(again, null);
   assert.equal(
     taskRows(h.db).find((row) => row.capability_version === 2)?.state,
@@ -337,12 +380,13 @@ test('A01 同名能力两版本并存时按精确 key@version 领取并跳过不
     'a v1-only worker must not claim the @2 task',
   );
 
-  // Bare key is the explicit legacy alias for the original @1, never the highest version.
+  // The legacy route never claims capability-bound tasks, even with the bare alias.
   const bare = await h.poll('bare-worker', ['crawler.fetch']);
   assert.equal(bare, null);
   assert.equal(taskRows(h.db).find((row) => row.capability_version === 2)?.state, 'QUEUED');
 
-  const v2Task = await h.poll('v2-worker', ['crawler.fetch@2']);
+  const v2Worker = h.sessionHandle('v2-worker', ['crawler.fetch@2']);
+  const v2Task = v2Worker.poll(['crawler.fetch@2']);
   assert.ok(v2Task);
   assert.equal(v2Task.processId, v3.id);
   assert.equal(v2Task.capabilityVersion, 2);
@@ -419,20 +463,33 @@ test('A03 非法任务声明整批拒绝且不改变心跳和任务', async (t) 
   );
 
   // A qualified worker can still claim the untouched task afterwards.
-  const valid = await h.poll('good-worker', ['crawler.fetch@1']);
+  const valid = h
+    .sessionHandle('good-worker', ['crawler.fetch@1'])
+    .poll(['crawler.fetch@1']);
   assert.ok(valid);
   assert.equal(valid.processId, process.id);
   assert.equal(valid.capabilityVersion, 1);
 });
 
-test('A03 旧裸 key 只映射到 @1 且契约摘要不一致时跳过候选', async (t) => {
+test('A03 旧裸 key 不领取能力任务且契约摘要不一致时跳过候选', async (t) => {
   const h = fixture(t);
-  h.start('ORDER-V3-FIRST', 3);
+  const v3Process = h.start('ORDER-V3-FIRST', 3);
   h.advance(1000);
-  h.start('ORDER-V2-SECOND', 2);
+  const v2Process = h.start('ORDER-V2-SECOND', 2);
 
-  const leased = await h.poll('alias-worker', ['crawler.fetch']);
+  assert.equal(await h.poll('alias-worker', ['crawler.fetch']), null);
+  assert.equal(await h.poll('alias-worker', ['crawler.fetch@1']), null);
+  assert.ok(
+    taskRows(h.db).every((row) => row.state === 'QUEUED'),
+    'legacy poll must not claim capability tasks with bare or full refs',
+  );
+
+  const leased = h
+    .sessionHandle('alias-worker', ['crawler.fetch@1'])
+    .poll(['crawler.fetch@1']);
   assert.ok(leased);
+  assert.equal(leased.processId, v2Process.id);
+  assert.notEqual(leased.processId, v3Process.id);
   assert.equal(leased.capabilityVersion, 1);
   assert.equal(leased.stepId, 'fetch');
 
@@ -454,8 +511,8 @@ test('A03 旧裸 key 只映射到 @1 且契约摘要不一致时跳过候选', a
     .prepare('UPDATE processes SET resolved_json = ? WHERE id = ?')
     .run(JSON.stringify(resolved), tampered.process_id);
 
-  assert.equal(await h.poll('alias-worker', ['crawler.fetch']), null);
-  assert.equal(await h.poll('alias-worker', ['crawler.fetch@1']), null);
+  const secondWorker = h.sessionHandle('alias-worker-2', ['crawler.fetch@1']);
+  assert.equal(secondWorker.poll(['crawler.fetch@1']), null);
   assert.equal(
     taskRows(h.db).find((row) => row.id === tampered.id)?.state,
     'QUEUED',
@@ -485,63 +542,53 @@ test('A13 新旧流程并存：旧任务只走旧处理器，停用旧分析阻�
     'agent.analyze@2',
     'business.persist@1',
   ];
+  const newWorker = h.sessionHandle('new-worker', newRefs);
   h.advance(1000);
-  const fetchOld = await h.poll('new-worker', newRefs);
+  const fetchOld = newWorker.poll(newRefs);
   assert.ok(fetchOld);
   assert.equal(fetchOld.processId, v2.id);
   assert.equal(fetchOld.capabilityKey, 'crawler.fetch');
   assert.equal(fetchOld.capabilityVersion, 1);
-  h.runtime.reportTask(
-    fetchOld.id,
-    { attempt: fetchOld.attempt, status: 'SUCCEEDED', output: { contentRef: 'object://demo-content/cap-old/content.html' } },
-    context,
-  );
+  newWorker.report(fetchOld, {
+    status: 'SUCCEEDED',
+    output: { contentRef: 'object://demo-content/cap-old/content.html' },
+  });
 
   h.advance(1000);
-  const fetchNew = await h.poll('new-worker', newRefs);
+  const fetchNew = newWorker.poll(newRefs);
   assert.ok(fetchNew);
   assert.equal(fetchNew.processId, v3.id);
   assert.equal(fetchNew.capabilityVersion, 2);
-  h.runtime.reportTask(
-    fetchNew.id,
-    { attempt: fetchNew.attempt, status: 'SUCCEEDED', output: { contentRef: 'object://demo-content/cap-new/content.html' } },
-    context,
-  );
+  newWorker.report(fetchNew, {
+    status: 'SUCCEEDED',
+    output: { contentRef: 'object://demo-content/cap-new/content.html' },
+  });
 
   h.advance(1000);
-  const analyzeNew = await h.poll('new-worker', newRefs);
+  const analyzeNew = newWorker.poll(newRefs);
   assert.ok(analyzeNew);
   assert.equal(analyzeNew.processId, v3.id);
   assert.equal(analyzeNew.capabilityKey, 'agent.analyze');
   assert.equal(analyzeNew.capabilityVersion, 2);
-  h.runtime.reportTask(
-    analyzeNew.id,
-    {
-      attempt: analyzeNew.attempt,
-      status: 'SUCCEEDED',
-      output: { analysisRef: 'object://demo-analysis/cap-new/analysis.json', summary: 'v2 analyzer', score: 91 },
-    },
-    context,
-  );
+  newWorker.report(analyzeNew, {
+    status: 'SUCCEEDED',
+    output: { analysisRef: 'object://demo-analysis/cap-new/analysis.json', summary: 'v2 analyzer', score: 91 },
+    usage: { modelTokens: 70 },
+  });
 
   h.advance(1000);
-  const saveNew = await h.poll('new-worker', newRefs);
+  const saveNew = newWorker.poll(newRefs);
   assert.ok(saveNew);
   assert.equal(saveNew.processId, v3.id);
   assert.equal(saveNew.capabilityKey, 'business.persist');
-  h.runtime.reportTask(
-    saveNew.id,
-    {
-      attempt: saveNew.attempt,
-      status: 'SUCCEEDED',
-      output: { recordId: 'rec-cap-new', persistedAt: h.nowIso() },
-    },
-    context,
-  );
+  newWorker.report(saveNew, {
+    status: 'SUCCEEDED',
+    output: { recordId: 'rec-cap-new', persistedAt: h.nowIso() },
+  });
   assert.equal(h.runtime.getProcessRecord(v3.id, context).state, 'COMPLETED');
 
   // Only v2's old analyze@1 remains queued and no declared worker can claim it.
-  assert.equal(await h.poll('new-worker', newRefs), null);
+  assert.equal(newWorker.poll(newRefs), null);
   assert.equal(h.runtime.getProcessRecord(v2.id, context).state, 'RUNNING');
   assert.equal(h.runtime.getProcessRecord(v2.id, context).currentStep, 'analyze');
   const oldAnalyze = taskRows(h.db).find(
@@ -576,33 +623,25 @@ test('A13 新旧流程并存：旧任务只走旧处理器，停用旧分析阻�
   assert.equal(v2Detail.process.resolved?.capabilities[1].contractDigest.length, 64);
 
   // Restoring the old analyzer lets v2 finish on its original version.
-  const restored = await h.poll('old-worker', ['agent.analyze@1']);
+  const oldWorker = h.sessionHandle('old-worker', ['agent.analyze@1']);
+  const restored = oldWorker.poll(['agent.analyze@1']);
   assert.ok(restored);
   assert.equal(restored.processId, v2.id);
   assert.equal(restored.capabilityKey, 'agent.analyze');
   assert.equal(restored.capabilityVersion, 1);
-  h.runtime.reportTask(
-    restored.id,
-    {
-      attempt: restored.attempt,
-      status: 'SUCCEEDED',
-      output: { analysisRef: 'object://demo-analysis/cap-old/analysis.json', summary: 'v1 analyzer', score: 84 },
-    },
-    context,
-  );
+  oldWorker.report(restored, {
+    status: 'SUCCEEDED',
+    output: { analysisRef: 'object://demo-analysis/cap-old/analysis.json', summary: 'v1 analyzer', score: 84 },
+    usage: { modelTokens: 70 },
+  });
   h.advance(1000);
-  const saveOld = await h.poll('new-worker', newRefs);
+  const saveOld = newWorker.poll(newRefs);
   assert.ok(saveOld);
   assert.equal(saveOld.processId, v2.id);
   assert.equal(saveOld.capabilityKey, 'business.persist');
-  h.runtime.reportTask(
-    saveOld.id,
-    {
-      attempt: saveOld.attempt,
-      status: 'SUCCEEDED',
-      output: { recordId: 'rec-cap-old', persistedAt: h.nowIso() },
-    },
-    context,
-  );
+  newWorker.report(saveOld, {
+    status: 'SUCCEEDED',
+    output: { recordId: 'rec-cap-old', persistedAt: h.nowIso() },
+  });
   assert.equal(h.runtime.getProcessRecord(v2.id, context).state, 'COMPLETED');
 });

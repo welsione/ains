@@ -51,6 +51,581 @@ function readJson(file, label) {
   }
 }
 
+
+const DEFAULT_PAGE_TYPES = [
+  'page',
+  'alert',
+  'process-state-summary',
+  'profile-event-panel',
+  'flex',
+  'wrapper',
+  'panel',
+  'form',
+  'input-text',
+  'input-url',
+  'input-textarea',
+  'submit',
+  'crud',
+  'text',
+  'mapping',
+  'button',
+  'operation',
+  'service',
+];
+
+const DEFAULT_PAGE_API_URLS = [
+  '/api/processes',
+  '/api/profile',
+  '/api/profile/display-name',
+  '/api/orders',
+];
+
+const FORBIDDEN_PAGE_TYPES = new Set([
+  'html',
+  'iframe',
+  'script',
+  'tpl',
+  'raw',
+  'raw-html',
+  'style',
+  'object',
+  'embed',
+  'svg',
+  'link',
+  'meta',
+  'base',
+  'web-component',
+  'constructor',
+  'prototype',
+  '__proto__',
+  'tostring',
+  'valueof',
+  'hasownproperty',
+  'isprototypeof',
+  'propertyisenumerable',
+  'tolocalestring',
+  '__definegetter__',
+  '__definesetter__',
+  '__lookupgetter__',
+  '__lookupsetter__',
+]);
+
+const SENSITIVE_API_PREFIXES = [
+  '/console',
+  '/api/console',
+  '/api/tasks',
+  '/api/v2/changes',
+  '/api/v2/worker-sessions',
+  '/api/v2/reconciliation',
+  '/api/v2/tasks',
+  '/api/v2/instances',
+  '/api/v2/audit-events',
+  '/api/debug',
+];
+
+const FORBIDDEN_PAGE_KEYS = new Set([
+  'script',
+  'eval',
+  'beforeeval',
+  'runscript',
+  'expression',
+  'dangerouslysetinnerhtml',
+  '__html',
+  'innerhtml',
+  'outerhtml',
+  'srcdoc',
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+const ALLOWED_ON_PREFIX_PAGE_KEYS = new Set([
+  'onlyleaf',
+  'onlychildren',
+]);
+
+function isForbiddenPageKey(key) {
+  const lower = key.toLowerCase();
+  if (FORBIDDEN_PAGE_KEYS.has(lower)) return true;
+  if (lower.length >= 4 && lower.startsWith('on')) {
+    return !ALLOWED_ON_PREFIX_PAGE_KEYS.has(lower);
+  }
+  return false;
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function queryComponentError(raw, label) {
+  const prefix = label ? `query ${label}` : 'query';
+  if (/%25/i.test(raw)) return `${prefix} must not contain repeated URL encoding`;
+  const candidates = [raw];
+  let decoded = raw;
+  for (let index = 0; index < 4; index += 1) {
+    let next;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      return `${prefix} must use valid URL encoding`;
+    }
+    if (next === decoded) break;
+    decoded = next;
+    candidates.push(decoded);
+  }
+  for (const candidate of candidates) {
+    if (/[\u0000-\u001f\u007f\s]/.test(candidate)) {
+      return `${prefix} contains whitespace or control characters`;
+    }
+    if (/[\\;<>"*]/.test(candidate)) {
+      return `${prefix} contains invalid characters`;
+    }
+    if (candidate.includes('..')) {
+      return `${prefix} contains path traversal`;
+    }
+    for (const segment of candidate.split('/')) {
+      if (segment === '.' || segment === '..') {
+        return `${prefix} contains path traversal`;
+      }
+    }
+    const lower = candidate.toLowerCase();
+    for (const sensitive of SENSITIVE_API_PREFIXES) {
+      if (lower.includes(sensitive.toLowerCase())) {
+        return `${prefix} must not target sensitive console or system routes`;
+      }
+    }
+  }
+  return null;
+}
+
+function querySafetyError(queryPart) {
+  for (const pair of queryPart.split('&')) {
+    if (pair === '') continue;
+    const equals = pair.indexOf('=');
+    const name = equals >= 0 ? pair.slice(0, equals) : pair;
+    const value = equals >= 0 ? pair.slice(equals + 1) : '';
+    const nameError = queryComponentError(name, 'parameter name');
+    if (nameError) return nameError;
+    const valueError = queryComponentError(value, 'parameter value');
+    if (valueError) return valueError;
+  }
+  return queryComponentError(queryPart, '');
+}
+
+function substituteTemplatePlaceholders(value) {
+  let invalid = false;
+  const substituted = value.replace(/\$\{([^{}]*)\}/g, (_match, inner) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(inner)) {
+      invalid = true;
+      return '';
+    }
+    return 'x';
+  });
+  if (invalid) return { error: 'contains an invalid template expression' };
+  if (substituted.includes('{') || substituted.includes('}')) {
+    return { error: 'contains invalid template syntax' };
+  }
+  return { value: substituted };
+}
+
+function apiPathSafetyError(value, options = {}) {
+  if (typeof value !== 'string' || value.length === 0) return 'must be a non-empty string';
+  if (value !== value.trim()) return 'must not contain surrounding whitespace';
+  if (/[\s\u0000-\u001f\u007f]/.test(value)) return 'must not contain whitespace or control characters';
+  let working = value;
+  if (options.allowMethodPrefix) {
+    working = working.replace(/^(?:get|post|put|delete):/i, '');
+  }
+  if (options.allowTemplates) {
+    const substituted = substituteTemplatePlaceholders(working);
+    if (substituted.error) return substituted.error;
+    working = substituted.value;
+  } else if (working.includes('{') || working.includes('}')) {
+    return 'contains invalid template syntax';
+  }
+  if (working.includes('\\')) return 'must not contain backslashes';
+  if (working.startsWith('//') || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(working)) {
+    return 'must be a relative /api path without a scheme or host';
+  }
+  if (working.includes('*')) return 'must not contain wildcards';
+  if (/%25/i.test(value) || /%25/i.test(working)) return 'must not contain repeated URL encoding';
+  if (working.includes(';')) return 'must not contain semicolon path parameters';
+  let pathPart = working;
+  let queryPart = '';
+  if (working.includes('#')) return 'must not contain a fragment';
+  const queryIndex = working.indexOf('?');
+  if (queryIndex >= 0) {
+    if (!options.allowQuery) return 'must not contain a query or fragment';
+    pathPart = working.slice(0, queryIndex);
+    queryPart = working.slice(queryIndex + 1);
+  }
+  if (!pathPart.startsWith('/api/')) return 'must start with /api/';
+  if (queryPart) {
+    const queryError = querySafetyError(queryPart);
+    if (queryError) return queryError;
+  }
+  const candidates = [pathPart];
+  let decoded = pathPart;
+  for (let index = 0; index < 4; index += 1) {
+    let next;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      return 'must use valid URL encoding';
+    }
+    if (next === decoded) break;
+    decoded = next;
+    candidates.push(decoded);
+  }
+  for (const candidate of candidates) {
+    if (candidate.startsWith('//') || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(candidate)) {
+      return 'must be a relative /api path without a scheme or host';
+    }
+    if (!candidate.startsWith('/api/')) return 'must start with /api/';
+    if (candidate.includes('\\') || candidate.includes('*')) return 'contains forbidden path characters';
+    if (candidate.includes(';')) return 'must not contain semicolon path parameters';
+    if (candidate.includes('//')) return 'must not contain empty path segments';
+    const normalized = candidate.length > 1 && candidate.endsWith('/')
+      ? candidate.slice(0, -1)
+      : candidate;
+    const segments = normalized.slice(1).split('/');
+    if (segments.length < 2 || segments[0] !== 'api') return 'must include /api/<resource>';
+    for (const segment of segments) {
+      if (!segment || segment === '.' || segment === '..') return 'must not contain path traversal';
+      if (/^:[A-Za-z_][A-Za-z0-9_]*$/.test(segment)) continue;
+      if (segment.includes(':')) return 'contains invalid path characters';
+      if (!/^[A-Za-z0-9._~@!&'()+,=%-]+$/.test(segment)) return 'contains invalid path characters';
+    }
+    const lower = normalized.toLowerCase();
+    for (const prefix of SENSITIVE_API_PREFIXES) {
+      const sensitive = prefix.toLowerCase();
+      if (lower === sensitive || lower.startsWith(`${sensitive}/`)) {
+        return 'must not target sensitive console or system routes';
+      }
+    }
+  }
+  return null;
+}
+
+function parsePageApiPath(value, options = {}) {
+  const safetyError = apiPathSafetyError(value, {
+    allowMethodPrefix: options.allowMethodPrefix ?? true,
+    allowQuery: options.allowQuery ?? true,
+    allowTemplates: options.allowTemplates ?? true,
+  });
+  if (safetyError) return { ok: false, error: safetyError };
+  let working = value;
+  if (options.allowMethodPrefix ?? true) {
+    working = working.replace(/^(?:get|post|put|delete):/i, '');
+  }
+  const queryIndex = working.indexOf('?');
+  const rawPath = queryIndex >= 0 ? working.slice(0, queryIndex) : working;
+  const normalizedPath = rawPath.length > 1 && rawPath.endsWith('/')
+    ? rawPath.slice(0, -1)
+    : rawPath;
+  const segments = normalizedPath.slice(1).split('/').map((segment) => {
+    if (/^:[A-Za-z_][A-Za-z0-9_]*$/.test(segment)) return '*';
+    if (!segment.includes('${')) return segment;
+    return segment.replace(/\$\{[^{}]*\}/g, '*');
+  });
+  return { ok: true, path: normalizedPath, matchPath: `/${segments.join('/')}` };
+}
+
+function segmentPatternMatches(pattern, value) {
+  if (pattern === value) return true;
+  if (!pattern.includes('*')) return false;
+  const regex = new RegExp(`^${pattern.split('*').map(escapeRegExp).join('[^/]+')}$`);
+  return regex.test(value);
+}
+
+function pageApiReferenceError(value, allowedApiUrls) {
+  const parsed = parsePageApiPath(value, {
+    allowMethodPrefix: true,
+    allowQuery: true,
+    allowTemplates: true,
+  });
+  if (!parsed.ok) return parsed.error;
+  const refSegments = parsed.matchPath.slice(1).split('/');
+  for (const allowed of allowedApiUrls) {
+    const parsedAllowed = parsePageApiPath(allowed, {
+      allowMethodPrefix: false,
+      allowQuery: false,
+      allowTemplates: true,
+    });
+    if (!parsedAllowed.ok) continue;
+    const allowedSegments = parsedAllowed.matchPath.slice(1).split('/');
+    if (refSegments.length < allowedSegments.length) continue;
+    let matched = true;
+    for (let index = 0; index < allowedSegments.length; index += 1) {
+      if (!segmentPatternMatches(allowedSegments[index], refSegments[index])) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return null;
+  }
+  return 'non-allowlisted data source';
+}
+
+function pageAllowlistPlaceholderError(pathValue) {
+  if (!pathValue.includes('${')) return null;
+  let sawStaticSegment = false;
+  for (const segment of pathValue.slice('/api/'.length).split('/')) {
+    if (segment.includes('${')) {
+      if (!sawStaticSegment) {
+        return 'must not use a root-level placeholder wildcard in allowed API URLs';
+      }
+    } else if (segment) {
+      sawStaticSegment = true;
+    }
+  }
+  return null;
+}
+
+function normalizePageApiDeclaration(value) {
+  const error = apiPathSafetyError(value, {
+    allowQuery: false,
+    allowTemplates: true,
+    allowMethodPrefix: false,
+  });
+  if (error) return { error };
+  const normalized = value.length > 1 && value.endsWith('/') ? value.slice(0, -1) : value;
+  const placeholderError = pageAllowlistPlaceholderError(normalized);
+  if (placeholderError) return { error: placeholderError };
+  return { value: normalized };
+}
+
+function normalizePageApiUrl(value, label, code) {
+  const normalized = normalizePageApiDeclaration(value);
+  if (normalized.error) fail(code, `${label} is unsafe (${normalized.error}): ${String(value)}`);
+  return normalized.value;
+}
+
+function normalizePageComponentType(value, label, code) {
+  if (FORBIDDEN_PAGE_TYPES.has(String(value).toLowerCase())) {
+    fail(code, `${label} uses a forbidden dangerous component type: ${String(value)}`);
+  }
+  if (typeof value !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(value)) {
+    fail(code, `${label} must be a lowercase kebab-case component type: ${String(value)}`);
+  }
+  return value;
+}
+
+function normalizeExtensionRule(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail('MODULE_EXTENSION_RULES_INVALID', `${label} must be an object`);
+  }
+  const method = typeof value.method === 'string' ? value.method.toUpperCase() : '';
+  if (method !== 'GET' && method !== 'POST') {
+    fail('MODULE_EXTENSION_RULES_INVALID', `${label} uses unsupported method: ${String(value.method)}`);
+  }
+  const permission = value.permission;
+  if (typeof permission !== 'string' || !/^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)+$/.test(permission)) {
+    fail('MODULE_EXTENSION_RULES_INVALID', `${label} has invalid permission: ${String(permission)}`);
+  }
+  const hasPath = value.path !== undefined;
+  const hasPathPrefix = value.pathPrefix !== undefined;
+  if (hasPath === hasPathPrefix) {
+    fail('MODULE_EXTENSION_RULES_INVALID', `${label} must declare exactly one of path or pathPrefix`);
+  }
+  if (hasPath && typeof value.path !== 'string') {
+    fail('MODULE_EXTENSION_RULES_INVALID', `${label} path must be a string`);
+  }
+  if (hasPathPrefix && typeof value.pathPrefix !== 'string') {
+    fail('MODULE_EXTENSION_RULES_INVALID', `${label} pathPrefix must be a string`);
+  }
+  const target = hasPath ? value.path : value.pathPrefix;
+  const pathError = apiPathSafetyError(target);
+  if (pathError) {
+    fail('MODULE_EXTENSION_RULES_INVALID', `${label} is unsafe (${pathError}): ${String(target)}`);
+  }
+  const normalized = target.length > 1 && target.endsWith('/') ? target.slice(0, -1) : target;
+  return hasPath
+    ? { method, path: normalized, permission }
+    : { method, pathPrefix: normalized, permission };
+}
+
+function normalizeModulePageDeclaration(raw, manifestRel) {
+  if (raw.page === undefined) return { allowedApiUrls: [], allowedTypes: [] };
+  if (!raw.page || typeof raw.page !== 'object' || Array.isArray(raw.page)) {
+    fail('MODULE_PAGE_ALLOWLIST_INVALID', `${manifestRel}: page must be an object`);
+  }
+  const rawApis = raw.page.allowedApiUrls === undefined ? [] : raw.page.allowedApiUrls;
+  if (!Array.isArray(rawApis)) {
+    fail('MODULE_PAGE_ALLOWLIST_INVALID', `${manifestRel}: page.allowedApiUrls must be an array`);
+  }
+  const rawTypes = raw.page.allowedTypes === undefined ? [] : raw.page.allowedTypes;
+  if (!Array.isArray(rawTypes)) {
+    fail('MODULE_PAGE_ALLOWLIST_INVALID', `${manifestRel}: page.allowedTypes must be an array`);
+  }
+  const allowedApiUrls = Array.from(new Set(rawApis.map((api, index) =>
+    normalizePageApiUrl(api, `${manifestRel}: page.allowedApiUrls[${index}]`, 'MODULE_PAGE_ALLOWLIST_INVALID'),
+  ))).sort();
+  const allowedTypes = Array.from(new Set(rawTypes.map((type, index) =>
+    normalizePageComponentType(type, `${manifestRel}: page.allowedTypes[${index}]`, 'MODULE_PAGE_ALLOWLIST_INVALID'),
+  ))).sort();
+  return { allowedApiUrls, allowedTypes };
+}
+
+function normalizeModuleExtensionDeclaration(raw, manifestRel) {
+  if (raw.extension === undefined) return { requestRules: [] };
+  if (!raw.extension || typeof raw.extension !== 'object' || Array.isArray(raw.extension)) {
+    fail('MODULE_EXTENSION_RULES_INVALID', `${manifestRel}: extension must be an object`);
+  }
+  const rawRules = raw.extension.requestRules === undefined ? [] : raw.extension.requestRules;
+  if (!Array.isArray(rawRules)) {
+    fail('MODULE_EXTENSION_RULES_INVALID', `${manifestRel}: extension.requestRules must be an array`);
+  }
+  return {
+    requestRules: rawRules.map((rule, index) =>
+      normalizeExtensionRule(rule, `${manifestRel}: extension.requestRules[${index}]`),
+    ),
+  };
+}
+
+function resolveModulePage(module) {
+  const allowedApiUrls = new Set((module.page?.allowedApiUrls ?? []).map((api) => {
+    const normalized = normalizePageApiDeclaration(api);
+    if (normalized.error) {
+      fail('PAGE_CONTRACT_VIOLATION', `${module.manifestPath}: unsafe page API ${api} (${normalized.error})`);
+    }
+    return normalized.value;
+  }));
+  for (const resource of module.resources ?? []) {
+    if (resource.kind !== 'route') continue;
+    const match = /^[A-Z]+ (.+)$/.exec(resource.key);
+    if (!match) continue;
+    const routePath = match[1];
+    if (!apiPathSafetyError(routePath)) {
+      allowedApiUrls.add(routePath.length > 1 && routePath.endsWith('/') ? routePath.slice(0, -1) : routePath);
+    }
+    const dynamicIndex = routePath.indexOf('/:');
+    if (dynamicIndex > 0) {
+      const base = routePath.slice(0, dynamicIndex);
+      if (base !== '/api' && !apiPathSafetyError(base)) {
+        allowedApiUrls.add(base.length > 1 && base.endsWith('/') ? base.slice(0, -1) : base);
+      }
+    }
+  }
+  return {
+    allowedApiUrls: Array.from(allowedApiUrls).sort(),
+    allowedTypes: Array.from(new Set(module.page?.allowedTypes ?? [])).sort(),
+  };
+}
+
+function validateGeneratedPage(raw, allowedTypes, allowedApiUrls, file) {
+  const violation = (message) => fail('PAGE_CONTRACT_VIOLATION', `${file}: ${message}`);
+  if (!raw || typeof raw !== 'object') violation('Page contract must be an object');
+  if (
+    typeof raw.pageId !== 'string' ||
+    !/^[a-z0-9-]+$/.test(raw.pageId) ||
+    !Number.isInteger(raw.schemaVersion) ||
+    !raw.schema ||
+    raw.schema.type !== 'page' ||
+    !Array.isArray(raw.schema.body)
+  ) {
+    violation('Invalid page contract envelope');
+  }
+  const containsForbidden = (value, trail) => {
+    if (typeof value === 'string') {
+      if (/<script\b|\beval\s*\(|new\s+Function\b|javascript:/i.test(value)) {
+        violation(`Page ${trail} contains executable script content`);
+      }
+      if (/<[^>]*[\s/]on\w+\s*=/i.test(value)) {
+        violation(`Page ${trail} contains an inline event handler attribute`);
+      }
+      for (const match of value.matchAll(/\$\{([^}]*)\}/g)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(match[1].trim())) {
+          violation(`Page ${trail} contains an arbitrary expression: ${match[0]}`);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => containsForbidden(item, `${trail}[${index}]`));
+      return;
+    }
+    if (value && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value)) {
+        if (isForbiddenPageKey(key)) {
+          violation(`Page ${trail}.${key} is not an allowed configuration key`);
+        }
+        containsForbidden(child, `${trail}.${key}`);
+      }
+    }
+  };
+  const inspectResourceValue = (api, trail) => {
+    if (typeof api === 'string') {
+      const error = pageApiReferenceError(api, allowedApiUrls);
+      if (error) {
+        const message = error === 'non-allowlisted data source'
+          ? `Page ${trail} references non-allowlisted data source: ${api}`
+          : `Page ${trail} references invalid or unsafe data source: ${api} (${error})`;
+        violation(message);
+      }
+      return;
+    }
+    if (Array.isArray(api)) {
+      api.forEach((item, index) => inspectResourceValue(item, `${trail}[${index}]`));
+      return;
+    }
+    if (api && typeof api === 'object' && Object.hasOwn(api, 'url')) {
+      inspectResourceValue(api.url, `${trail}.url`);
+    }
+  };
+  const isResourceKey = (key) => {
+    const lower = key.toLowerCase();
+    return /api$/i.test(key) || lower === 'url' || lower === 'source';
+  };
+  const walk = (node, trail) => {
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => walk(item, `${trail}[${index}]`));
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.type === 'string' && !allowedTypes.has(node.type)) {
+      violation(`Page ${trail} uses unregistered component type: ${node.type}`);
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (isResourceKey(key)) inspectResourceValue(child, `${trail}.${key}`);
+      walk(child, `${trail}.${key}`);
+    }
+  };
+  walk(raw.schema.body, 'schema.body');
+  containsForbidden(raw.schema, 'schema');
+}
+
+function validateModulePages(modules) {
+  for (const module of modules) {
+    const allowedTypes = new Set(DEFAULT_PAGE_TYPES);
+    const allowedApiUrls = new Set(DEFAULT_PAGE_API_URLS);
+    for (const type of module.page?.allowedTypes ?? []) {
+      if (FORBIDDEN_PAGE_TYPES.has(type.toLowerCase())) {
+        fail('PAGE_CONTRACT_VIOLATION', `${module.manifestPath}: unsafe page type ${type}`);
+      }
+      allowedTypes.add(type);
+    }
+    for (const api of module.page?.allowedApiUrls ?? []) {
+      const normalized = normalizePageApiDeclaration(api);
+      if (normalized.error) {
+        fail('PAGE_CONTRACT_VIOLATION', `${module.manifestPath}: unsafe page API ${api} (${normalized.error})`);
+      }
+      allowedApiUrls.add(normalized.value);
+    }
+    for (const relative of ['frontend/pages', 'contracts/pages']) {
+      const dir = path.join(module.dir, relative);
+      if (!fs.existsSync(dir)) continue;
+      for (const name of fs.readdirSync(dir).sort()) {
+        const match = name.match(/^(.+)\.page\.v(\d+)\.json$/);
+        if (!match) continue;
+        const file = path.join(dir, name);
+        const raw = readJson(file, toPosix(path.relative(module.dir, file)));
+        validateGeneratedPage(raw, allowedTypes, allowedApiUrls, toPosix(path.relative(module.dir, file)));
+      }
+    }
+  }
+}
+
 function isUnder(root, candidate) {
   const relative = path.relative(root, candidate);
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
@@ -110,7 +685,8 @@ export function discoverModuleDirectories({ rootDir, moduleRoots }) {
 function readModuleManifest(rootDir, moduleDir) {
   const real = fs.realpathSync(moduleDir);
   const manifestPath = path.join(real, MODULE_MANIFEST_FILE);
-  const raw = readJson(manifestPath, path.relative(rootDir, manifestPath));
+  const manifestRel = toPosix(path.relative(rootDir, manifestPath));
+  const raw = readJson(manifestPath, manifestRel);
   if (!raw || typeof raw !== 'object') {
     fail('MODULE_MANIFEST_INVALID', `module.json must be an object: ${path.relative(rootDir, manifestPath)}`);
   }
@@ -171,14 +747,18 @@ function readModuleManifest(rootDir, moduleDir) {
       }
     }
   }
+  const page = normalizeModulePageDeclaration(raw, manifestRel);
+  const extension = normalizeModuleExtensionDeclaration(raw, manifestRel);
   return {
     id: raw.id,
     dir: real,
     relativeDir: toPosix(path.relative(rootDir, real)),
-    manifestPath: toPosix(path.relative(rootDir, manifestPath)),
+    manifestPath: manifestRel,
     entries,
     requires: requires.sort(),
     hosts,
+    page,
+    extension,
   };
 }
 
@@ -395,6 +975,10 @@ export function validateModuleSelection({ rootDir, moduleRoots, enabled, include
     for (const module of selected) {
       module.resources = discoverModuleResources(root, module, resourceIndex);
     }
+    for (const module of selected) {
+      module.page = resolveModulePage(module);
+    }
+    validateModulePages(selected);
   }
   return { modules: selected, discovered: loaded };
 }
@@ -439,7 +1023,7 @@ export function renderModuleRegistries({
       lines.push('export const modules = [');
       withEntry.forEach((module, index) => {
         lines.push(
-          `  { id: '${module.id}', requires: ${JSON.stringify(module.requires)}, entry: module${index} },`,
+          `  { id: '${module.id}', requires: ${JSON.stringify(module.requires)}, entry: module${index}, page: ${JSON.stringify(module.page)}, extension: ${JSON.stringify(module.extension)} },`,
         );
       });
       lines.push('] as const;');
@@ -508,6 +1092,8 @@ export function renderProjectManifest({ rootDir, moduleRoots, enabled, baseSchem
       ),
       requires: module.requires,
       resources: module.resources ?? [],
+      page: module.page ?? { allowedApiUrls: [], allowedTypes: [] },
+      extension: module.extension ?? { requestRules: [] },
     })),
   };
 }

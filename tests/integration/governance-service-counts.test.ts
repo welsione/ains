@@ -76,7 +76,7 @@ function fixture(t: test.TestContext, mutateSecondVersion?: (contract: Record<st
     await app.close();
     db.close();
   });
-  return { app, runtime };
+  return { app, runtime, db };
 }
 
 async function nodesFor(
@@ -106,7 +106,7 @@ function startOrder(
 }
 
 test('service counts: one task counts once when two versions share a capability key', async (t) => {
-  const { app, runtime } = fixture(t);
+  const { app, runtime, db } = fixture(t);
   const context = { tenantId: 'count-tenant', appId: 'count-app', userId: 'count-user' };
 
   async function snapshot() {
@@ -129,8 +129,12 @@ test('service counts: one task counts once when two versions share a capability 
   const first = startOrder(runtime, 'ORDER-1', context);
   assert.deepEqual(await snapshot(), { crawler: 1, total: 1 });
 
-  const leased = runtime.pollTask({ workerId: 'count-worker', taskTypes: ['crawler.fetch'], context });
-  assert.equal(leased?.processId, first);
+  const firstTask = db
+    .prepare('SELECT id FROM tasks WHERE process_id = ?')
+    .get(first) as { id: string };
+  db.prepare("UPDATE tasks SET state = 'LEASED', worker_id = 'count-worker' WHERE id = ?").run(
+    firstTask.id,
+  );
   assert.deepEqual(await snapshot(), { crawler: 1, total: 1 });
 
   const second = startOrder(runtime, 'ORDER-2', context);

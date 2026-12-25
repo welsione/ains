@@ -111,43 +111,31 @@ test('legacy R0 fixture: open, inspect, report/retry, restart and receipt reuse 
       store.close();
     }
 
-    // Report the leased fetch task, verify process advancement and reservation, and duplicate report behavior.
+    // Capability-bound leases cannot be reported through the legacy route.
     const firstLeasedProcess = expected.processes.find((item) => item.state === 'RUNNING' && item.tasks[0]?.state === 'LEASED')!;
     const leasedTask = firstLeasedProcess.tasks[0];
-    const reported = demo.runtime.reportTask(
-      expected.leasedTaskId,
-      {
-        attempt: leasedTask.attempt,
-        status: 'SUCCEEDED',
-        output: { contentRef: 'object://demo-content/legacy/op/content.html' },
-      },
-      expected.scope,
+    assert.throws(
+      () =>
+        demo.runtime.reportTask(
+          expected.leasedTaskId,
+          {
+            attempt: leasedTask.attempt,
+            status: 'SUCCEEDED',
+            output: { contentRef: 'object://demo-content/legacy/op/content.html' },
+          },
+          expected.scope,
+        ),
+      (error: unknown) =>
+        error instanceof Error &&
+        (error as { status?: number }).status === 409 &&
+        (error as { code?: string }).code === 'SESSION_BOUND_TASK',
     );
-    assert.equal(reported.task.state, 'SUCCEEDED');
-    assert.equal(reported.task.attempt, leasedTask.attempt);
-    assert.equal(reported.task.operationId, leasedTask.operationId);
-    assert.equal(reported.process.state, 'RUNNING');
-    assert.equal(reported.process.currentStep, 'analyze');
     const afterReport = demo.runtime.getProcess(firstLeasedProcess.processId, expected.scope);
-    const nextTask = afterReport.tasks.find((task) => task.stepId === 'analyze')!;
-    assert.equal(nextTask.attempt, 1);
-    assert.equal(nextTask.state, 'QUEUED');
-    assert.equal(nextTask.operationId, `op_${firstLeasedProcess.processId}_analyze`);
-    assert.equal(nextTask.capabilityKey, 'agent.analyze');
-    assert.equal(nextTask.capabilityVersion, 1);
-    const duplicate = demo.runtime.reportTask(
-      expected.leasedTaskId,
-      {
-        attempt: leasedTask.attempt,
-        status: 'SUCCEEDED',
-        output: { contentRef: 'object://demo-content/legacy/op/content.html' },
-      },
-      expected.scope,
-    );
-    assert.equal(duplicate.duplicate, true);
-    const usage = demo.runtime.getResourceUsage(expected.scope)[0];
-    assert.equal(usage.used, 80);
-    assert.equal(usage.reserved, 120);
+    assert.equal(afterReport.process.state, 'RUNNING');
+    assert.equal(afterReport.process.currentStep, 'fetch');
+    assert.equal(afterReport.tasks.length, 1);
+    assert.equal(afterReport.tasks[0]?.state, 'LEASED');
+    assert.deepEqual(demo.runtime.getResourceUsage(expected.scope), expected.resourceUsage);
 
     // Service view still sees the legacy tasks through the injected read-only provider.
     const nodes = buildServiceNodes({
@@ -179,13 +167,14 @@ test('legacy R0 fixture: open, inspect, report/retry, restart and receipt reuse 
     await demo.app.close();
   }
 
-  // Reopen the same database: the report and new process survive a full restart.
+  // Reopen the same database: the rejected report leaves the lease intact and the new process survives.
   const reopened = await buildRootApp({ rootDir: root, dbPath, serveStatic: false, now: clock , modules: serverModules });
   try {
     const firstLeasedProcess = expected.processes.find((item) => item.state === 'RUNNING' && item.tasks[0]?.state === 'LEASED')!;
     const detail = reopened.runtime.getProcess(firstLeasedProcess.processId, expected.scope);
-    assert.equal(detail.process.currentStep, 'analyze');
-    assert.equal(detail.tasks.find((task) => task.stepId === 'analyze')?.state, 'QUEUED');
+    assert.equal(detail.process.currentStep, 'fetch');
+    assert.equal(detail.tasks.find((task) => task.stepId === 'analyze'), undefined);
+    assert.equal(detail.tasks[0]?.state, 'LEASED');
     const fresh = reopened.runtime.listProcesses(expected.scope).find((process) => process.businessKey === 'R4-DIGEST-CHECK');
     assert.ok(fresh);
     assert.equal(fresh.workflowVersion, 2);

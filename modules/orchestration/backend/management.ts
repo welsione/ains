@@ -4,6 +4,7 @@ import { badRequest, conflict, HttpError, notFound } from '../../../foundation/r
 import { stableJson } from '../../../foundation/runtime/core/stable-json.js';
 import type { DatabaseConnection } from '../../../foundation/runtime/server/database.js';
 import { runInTransaction } from '../../../foundation/runtime/server/database.js';
+import { normalizeEnvironmentName } from '../database/schema.js';
 import { sha256Hex } from '../../../foundation/runtime/contracts/digest.js';
 import {
   isCapabilityStep,
@@ -315,7 +316,7 @@ export class PolicyManagementService {
 
   constructor(options: PolicyManagementOptions) {
     this.db = options.db;
-    this.environment = options.environment ?? 'local';
+    this.environment = normalizeEnvironmentName(options.environment ?? 'local');
     this.now = options.now ?? (() => new Date());
     this.policies = options.policies;
     this.capabilities = options.capabilities;

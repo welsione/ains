@@ -913,6 +913,25 @@ export class ConsoleCommandService implements ConsoleCommandProvider {
     );
     const context = this.context(actor);
     const nowIso = this.now().toISOString();
+    // Process cancellation runs in a write transaction below; sweep the current
+    // scope before acquiring it so no timeout recovery is nested in that lock.
+    const previewAction = this.db
+      .prepare(
+        `SELECT action FROM change_previews
+         WHERE preview_id = ? AND environment = ? AND tenant_id = ? AND app_id = ?`,
+      )
+      .get(
+        input.previewId,
+        this.environment,
+        this.scope.tenantId,
+        this.scope.appId,
+      ) as { action: string } | undefined;
+    if (previewAction?.action === PROCESS_DESCRIPTOR.action) {
+      this.runtime.sweepTimeouts({
+        tenantId: this.scope.tenantId,
+        appId: this.scope.appId,
+      });
+    }
 
     const outcome = runInTransaction<
       | { kind: 'result'; result: CommandResult }
@@ -1048,6 +1067,7 @@ export class ConsoleCommandService implements ConsoleCommandProvider {
             preview.target_id,
             context,
             input.reason ?? 'cancelled from operations console',
+            { sweep: false },
           );
           if (process.state !== 'CANCELLED') {
             throw conflict(

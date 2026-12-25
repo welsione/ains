@@ -14,6 +14,7 @@ import type {
 } from '../../../foundation/console/contracts/adapters.js';
 import {
   ConsoleCommandService,
+  assertDatabaseEnvironment,
   normalizeDeploymentTimeoutMs,
 } from '../../../modules/orchestration/backend/public.js';
 import type {
@@ -563,6 +564,17 @@ export function startConsole(
   };
   const { dbTimeoutMs: _dbTimeoutMs, deploymentTimeoutMs, ...serverOptions } = options;
   const environment = options.environment ?? env.AINS_ENVIRONMENT ?? root.environment ?? 'local';
+  if (root.dbPath !== ':memory:') {
+    const probe = openDatabaseConnection(root.dbPath, {
+      readOnly: true,
+      timeoutMs: readOnlyTimeoutMs,
+    });
+    try {
+      assertDatabaseEnvironment(probe, environment);
+    } finally {
+      probe.close();
+    }
+  }
   const commands =
     options.commands ??
     new ConsoleCommandService({

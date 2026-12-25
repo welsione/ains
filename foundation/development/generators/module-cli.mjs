@@ -39,8 +39,29 @@ function sourceFiles(runtime, title) {
   const routes = [['GET', ''], ['GET','/:id'], ['POST',''], ['POST','/:id/update'], ['POST','/:id/delete']]
     .map(([method, suffix]) => ({ method, path: base + suffix }));
   const imports = '../../../' + runtime;
+  const requestRules = [
+    { method: 'GET', pathPrefix: base, permission: 'records:read' },
+    { method: 'POST', pathPrefix: base, permission: 'records:write' },
+  ];
+  const page = {
+    pageId: id,
+    schemaVersion: 1,
+    schema: {
+      type: 'page',
+      body: [
+        { type: 'table2', api: { method: 'get', url: base } },
+        { type: 'crud', api: base },
+      ],
+    },
+  };
   return {
-    'module.json': json({ id, entries: { backend: './backend/public.ts', frontend: './frontend/public.ts' }, requires: [] }),
+    'module.json': json({
+      id,
+      entries: { backend: './backend/public.ts', frontend: './frontend/public.ts' },
+      requires: [],
+      page: { allowedApiUrls: [base], allowedTypes: ['table2'] },
+      extension: { requestRules },
+    }),
     'contracts/api.json': json({ routes }),
     ['contracts/schemas/' + schema + '.schema.json']: json(model),
     'backend/public.ts': `import { recordRoutes } from '${imports}/server/records.js';
@@ -54,6 +75,7 @@ import model from '../contracts/schemas/${schema}.schema.json';
 
 export const contribution = recordsPage(model);
 `,
+    ['frontend/pages/' + id + '.page.v1.json']: json(page),
     'tests/records.test.ts': `import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRootApp } from '../../../${runtime.startsWith('vendor/') ? 'vendor/ains/' : ''}apps/server/src/app.js';
@@ -131,7 +153,7 @@ function create(config) {
         const dest = path.join(target, file);
         if (fs.lstatSync(dest, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(dest, 'utf8') === content) fs.unlinkSync(dest);
       }
-      for (const dir of ['contracts/schemas', 'contracts', 'backend', 'frontend', 'tests', '.']) {
+      for (const dir of ['contracts/schemas', 'contracts', 'backend', 'frontend/pages', 'frontend', 'tests', '.']) {
         const dest = path.join(target, dir);
         if (fs.existsSync(dest) && !fs.readdirSync(dest).length) fs.rmdirSync(dest);
       }

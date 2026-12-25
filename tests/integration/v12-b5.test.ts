@@ -479,17 +479,41 @@ function events(db: ReturnType<typeof openDatabaseConnection>, type?: string) {
 test('A11 队列等待到期释放预留、不增重试并记录最后诊断', async (t) => {
   const h = fixture(t, { queueWaitMs: 1000, workflowTimeoutMs: 30_000 });
   const process = h.startProcess('ORDER-QUEUE-WAIT', 2);
-  const fetch = h.runtime.pollTask({
-    workerId: 'seed-worker',
-    taskTypes: ['crawler.fetch@1'],
-    context: scope,
+  const seedSession = await h.registerReady({
+    instanceId: 'seed-worker',
+    bootId: 'seed-boot-1',
+    bindings: [
+      {
+        ref: 'crawler.fetch@1',
+        digestFormat: 'execution-v2',
+        contractDigest: executionContractDigest(h.capabilities.getByRef('crawler.fetch@1')),
+      },
+    ],
   });
+  const fetchPoll = await h.poll(seedSession, {
+    requestId: 'a11-seed-fetch',
+    freeSlots: 1,
+    refs: ['crawler.fetch@1'],
+  });
+  assert.equal(fetchPoll.statusCode, 200, fetchPoll.body);
+  const fetch = fetchPoll.json().data.task;
   assert.ok(fetch);
-  h.runtime.reportTask(
-    fetch.id,
-    { attempt: 1, status: 'SUCCEEDED', output: h.fetchOutput },
-    scope,
-  );
+  const fetchReport = await h.report(fetch.id, {
+    sessionId: seedSession,
+    leaseToken: fetch.leaseToken,
+    attempt: fetch.attempt,
+    status: 'SUCCEEDED',
+    output: h.fetchOutput,
+    execution: h.executionFor('crawler.fetch@1'),
+  });
+  assert.equal(fetchReport.statusCode, 200, fetchReport.body);
+  const seedClose = await h.app.inject({
+    method: 'POST',
+    url: `/api/v2/worker-sessions/${seedSession}/close`,
+    headers: workerHeaders(),
+    payload: { generation: 1, reason: 'seed complete' },
+  });
+  assert.equal(seedClose.statusCode, 200, seedClose.body);
   const detail = h.runtime.getProcess(process.id, scope);
   const analyze = detail.tasks.find((task) => task.stepId === 'analyze');
   assert.ok(analyze);
@@ -547,10 +571,11 @@ test('A11 队列等待到期释放预留、不增重试并记录最后诊断', a
   });
   const refused = await h.poll(sessionId, { requestId: 'wait-poll', freeSlots: 1 });
   assert.equal(refused.statusCode, 200, refused.body);
-  assert.equal(refused.json().data.task, null, 'expired queue task must not be leased before sweep');
+  assert.equal(refused.json().data.task, null, 'expired queue task must not be leased');
+  // A02: a valid v2 poll actively sweeps the current scope before leasing.
   assert.equal(
     (h.db.prepare('SELECT state, attempt FROM tasks WHERE id = ?').get(analyze.id) as { state: string; attempt: number }).state,
-    'QUEUED',
+    'TIMED_OUT',
   );
 
   h.runtime.sweepTimeouts();
@@ -898,31 +923,45 @@ test('A10 共享权威回执库复用原记录，独立存储与内容范围不�
     score: 88,
   };
   const process = h.startProcess('ORD-A10', 2);
-  const fetch = h.runtime.pollTask({
-    workerId: 'seed',
-    taskTypes: ['crawler.fetch@1'],
-    context: scope,
-  })!;
-  h.runtime.reportTask(
-    fetch.id,
-    { attempt: 1, status: 'SUCCEEDED', output: h.fetchOutput },
-    scope,
-  );
-  const analyze = h.runtime.pollTask({
-    workerId: 'seed',
-    taskTypes: ['agent.analyze@1'],
-    context: scope,
-  })!;
-  h.runtime.reportTask(
-    analyze.id,
-    {
-      attempt: 1,
-      status: 'SUCCEEDED',
-      output: h.analyzeOutput,
-      usage: { modelTokens: 80 },
-    },
-    scope,
-  );
+  const seedSession = await h.registerReady({
+    instanceId: 'seed',
+    bootId: 'seed-boot-a10',
+  });
+  const fetchPoll = await h.poll(seedSession, {
+    requestId: 'a10-seed-fetch',
+    freeSlots: 1,
+    refs: ['crawler.fetch@1'],
+  });
+  assert.equal(fetchPoll.statusCode, 200, fetchPoll.body);
+  const fetch = fetchPoll.json().data.task;
+  assert.ok(fetch);
+  const fetchReport = await h.report(fetch.id, {
+    sessionId: seedSession,
+    leaseToken: fetch.leaseToken,
+    attempt: fetch.attempt,
+    status: 'SUCCEEDED',
+    output: h.fetchOutput,
+    execution: h.executionFor('crawler.fetch@1'),
+  });
+  assert.equal(fetchReport.statusCode, 200, fetchReport.body);
+  const analyzePoll = await h.poll(seedSession, {
+    requestId: 'a10-seed-analyze',
+    freeSlots: 1,
+    refs: ['agent.analyze@1'],
+  });
+  assert.equal(analyzePoll.statusCode, 200, analyzePoll.body);
+  const analyze = analyzePoll.json().data.task;
+  assert.ok(analyze);
+  const analyzeReport = await h.report(analyze.id, {
+    sessionId: seedSession,
+    leaseToken: analyze.leaseToken,
+    attempt: analyze.attempt,
+    status: 'SUCCEEDED',
+    output: h.analyzeOutput,
+    usage: { modelTokens: 80 },
+    execution: h.executionFor('agent.analyze@1'),
+  });
+  assert.equal(analyzeReport.statusCode, 200, analyzeReport.body);
 
   const sessionSharedA = await h.registerReady({
     instanceId: 'replica-a',

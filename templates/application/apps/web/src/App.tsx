@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   createHostApi,
   type ExtensionDefinition,
+  type ExtensionRequestRuleDeclaration,
 } from '../../../vendor/ains/foundation/runtime/web/extensions.js';
 import type {
   FrontendContribution,
@@ -16,12 +17,18 @@ interface TabContribution {
   order: number;
   page?: PageContribution;
   extension?: ExtensionDefinition;
+  extensionRules?: readonly ExtensionRequestRuleDeclaration[];
 }
 
 function contributions(): TabContribution[] {
   const tabs: TabContribution[] = [];
-  for (const module of webModules) {
-    const entry = module.entry as unknown as { contribution?: FrontendContribution };
+  const modules = webModules as readonly {
+    id: string;
+    entry: unknown;
+    extension?: { requestRules?: readonly ExtensionRequestRuleDeclaration[] };
+  }[];
+  for (const module of modules) {
+    const entry = module.entry as { contribution?: FrontendContribution };
     const contribution = entry.contribution;
     if (!contribution) continue;
     registerAmisRenderers(contribution.amisRenderers);
@@ -39,6 +46,7 @@ function contributions(): TabContribution[] {
         title: item.extension.manifest.title,
         order: item.order ?? 100 + index,
         extension: item.extension,
+        extensionRules: module.extension?.requestRules ?? [],
       });
     }
   }
@@ -65,7 +73,9 @@ export default function App() {
   const PageComponent = selected?.page?.component;
   const ExtensionComponent = selected?.extension?.component;
   const scopedHost = useMemo(
-    () => (selected?.extension ? createHostApi(selected.extension.manifest) : null),
+    () => (selected?.extension
+      ? createHostApi(selected.extension.manifest, { requestRules: selected.extensionRules ?? [] })
+      : null),
     [selected],
   );
 

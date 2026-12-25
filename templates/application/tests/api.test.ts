@@ -2,12 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildRootApp as buildDemoApp } from '../vendor/ains/apps/server/src/app.js';
 import { modules as serverModules } from '../.ains/generated/registry/server.js';
+import { executionContractDigest } from '../vendor/ains/foundation/runtime/contracts/index.js';
 
+const workerIdentity = {
+  mode: 'local' as const,
+  principals: [
+    {
+      principalId: 'api-worker',
+      token: 'api-worker-token',
+      scopes: [{ tenantId: 'api-tenant', appId: 'api-app' }],
+      storageScope: 'local',
+    },
+  ],
+};
 const headers = {
   'content-type': 'application/json',
   'x-tenant-id': 'api-tenant',
   'x-app-id': 'api-app',
   'x-user-id': 'api-user',
+};
+const workerHeaders = {
+  ...headers,
+  'x-worker-principal': 'api-worker',
+  'x-worker-token': 'api-worker-token',
 };
 
 const input = {
@@ -26,8 +43,50 @@ const persistOutput = {
   persistedAt: '2026-03-01T00:00:00.000Z',
 };
 
+async function registerApiWorker(
+  demo: Awaited<ReturnType<typeof buildDemoApp>>,
+) {
+  const refs = ['crawler.fetch@1', 'agent.analyze@1', 'business.persist@1'];
+  const registered = await demo.app.inject({
+    method: 'POST',
+    url: '/api/v2/worker-sessions',
+    headers: workerHeaders,
+    payload: {
+      instanceId: 'api-replica',
+      bootId: 'api-boot',
+      releaseId: 'local-build',
+      maxConcurrency: 1,
+      bindings: refs.map((ref) => ({
+        ref,
+        digestFormat: 'execution-v2',
+        contractDigest: executionContractDigest(demo.capabilities.getByRef(ref)),
+      })),
+    },
+  });
+  assert.equal(registered.statusCode, 200, registered.body);
+  const session = registered.json().data as { sessionId: string; generation: number };
+  const beat = await demo.app.inject({
+    method: 'PUT',
+    url: `/api/v2/worker-sessions/${session.sessionId}/heartbeat`,
+    headers: workerHeaders,
+    payload: {
+      generation: session.generation,
+      seq: 1,
+      freeSlots: 1,
+      bindings: refs.map((ref) => ({ ref, readiness: 'READY' })),
+    },
+  });
+  assert.equal(beat.statusCode, 200, beat.body);
+  return session.sessionId;
+}
+
 test('API: v2 flow, explicit field bindings, catalog, page contract and tenant isolation', async (t) => {
-  const demo = await buildDemoApp({ dbPath: ':memory:', serveStatic: false, modules: serverModules });
+  const demo = await buildDemoApp({
+    dbPath: ':memory:',
+    serveStatic: false,
+    modules: serverModules,
+    workerIdentity,
+  });
   t.after(async () => {
     await demo.app.close();
   });
@@ -114,6 +173,7 @@ test('API: v2 flow, explicit field bindings, catalog, page contract and tenant i
   assert.equal(versionConflict.statusCode, 409);
   assert.equal(versionConflict.json().code, 'IDEMPOTENCY_VERSION_CONFLICT');
 
+  const sessionId = await registerApiWorker(demo);
   const steps = [
     ['crawler.fetch', fetchOutput],
     ['agent.analyze', analyzeOutput],
@@ -121,13 +181,14 @@ test('API: v2 flow, explicit field bindings, catalog, page contract and tenant i
   ] as const;
 
   for (const [taskType, output] of steps) {
+    const ref = `${taskType}@1`;
     const poll = await app.inject({
       method: 'POST',
-      url: '/api/tasks/poll',
-      headers,
-      payload: { workerId: 'api-worker', taskTypes: [taskType] },
+      url: `/api/v2/worker-sessions/${sessionId}/poll`,
+      headers: workerHeaders,
+      payload: { requestId: `api-poll-${taskType}`, freeSlots: 1, refs: [ref] },
     });
-    assert.equal(poll.statusCode, 200);
+    assert.equal(poll.statusCode, 200, poll.body);
     const task = poll.json().data.task;
     assert.ok(task, `expected a ${taskType} task`);
     assert.equal(task.taskType, taskType);
@@ -150,26 +211,19 @@ test('API: v2 flow, explicit field bindings, catalog, page contract and tenant i
 
     const report = await app.inject({
       method: 'POST',
-      url: `/api/tasks/${task.id}/report`,
-      headers,
+      url: `/api/v2/tasks/${task.id}/report`,
+      headers: workerHeaders,
       payload: {
+        sessionId,
+        leaseToken: task.leaseToken,
         attempt: task.attempt,
         status: 'SUCCEEDED',
         output,
-        ...(taskType === 'agent.analyze'
-          ? {
-              execution: {
-                implementationVersion: 'api-test-analyzer',
-                configVersion: 'rules-v1',
-                modelVersion: 'model-v1',
-                promptVersion: 'prompt-v1',
-              },
-              usage: { modelTokens: 70 },
-            }
-          : {}),
+        execution: demo.capabilities.getByRef(ref).runtime,
+        ...(taskType === 'agent.analyze' ? { usage: { modelTokens: 70 } } : {}),
       },
     });
-    assert.equal(report.statusCode, 200);
+    assert.equal(report.statusCode, 200, report.body);
     if (taskType === 'business.persist') {
       assert.equal(report.json().data.process.state, 'COMPLETED');
     }
@@ -189,7 +243,10 @@ test('API: v2 flow, explicit field bindings, catalog, page contract and tenant i
     'SUCCEEDED',
     'SUCCEEDED',
   ]);
-  assert.equal(detailData.tasks[1].execution.modelVersion, 'model-v1');
+  assert.equal(
+    detailData.tasks[1].execution.modelVersion,
+    demo.capabilities.getByRef('agent.analyze@1').runtime.modelVersion,
+  );
   assert.equal(detailData.tasks[1].usage.modelTokens, 70);
   assert.equal(detailData.events.at(-1).type, 'process.completed');
   assert.ok(detailData.events.every((event: { eventId: string }) => event.eventId.length > 0));
@@ -208,7 +265,12 @@ test('API: v2 flow, explicit field bindings, catalog, page contract and tenant i
 });
 
 test('API: invalid capability output returns 422 and never advances to persist', async (t) => {
-  const demo = await buildDemoApp({ dbPath: ':memory:', serveStatic: false, modules: serverModules });
+  const demo = await buildDemoApp({
+    dbPath: ':memory:',
+    serveStatic: false,
+    modules: serverModules,
+    workerIdentity,
+  });
   t.after(async () => {
     await demo.app.close();
   });
@@ -226,40 +288,54 @@ test('API: invalid capability output returns 422 and never advances to persist',
   });
   assert.equal(start.statusCode, 201);
   const processId = start.json().data.processId as string;
+  const sessionId = await registerApiWorker(demo);
 
   const fetchPoll = await app.inject({
     method: 'POST',
-    url: '/api/tasks/poll',
-    headers,
-    payload: { workerId: 'api-worker', taskTypes: ['crawler.fetch'] },
+    url: `/api/v2/worker-sessions/${sessionId}/poll`,
+    headers: workerHeaders,
+    payload: { requestId: 'api-bad-fetch', freeSlots: 1, refs: ['crawler.fetch@1'] },
   });
+  assert.equal(fetchPoll.statusCode, 200, fetchPoll.body);
   const fetchTask = fetchPoll.json().data.task;
   const fetchReport = await app.inject({
     method: 'POST',
-    url: `/api/tasks/${fetchTask.id}/report`,
-    headers,
-    payload: { attempt: fetchTask.attempt, status: 'SUCCEEDED', output: fetchOutput },
+    url: `/api/v2/tasks/${fetchTask.id}/report`,
+    headers: workerHeaders,
+    payload: {
+      sessionId,
+      leaseToken: fetchTask.leaseToken,
+      attempt: fetchTask.attempt,
+      status: 'SUCCEEDED',
+      output: fetchOutput,
+      execution: demo.capabilities.getByRef('crawler.fetch@1').runtime,
+    },
   });
-  assert.equal(fetchReport.statusCode, 200);
+  assert.equal(fetchReport.statusCode, 200, fetchReport.body);
 
   const analyzePoll = await app.inject({
     method: 'POST',
-    url: '/api/tasks/poll',
-    headers,
-    payload: { workerId: 'api-worker', taskTypes: ['agent.analyze'] },
+    url: `/api/v2/worker-sessions/${sessionId}/poll`,
+    headers: workerHeaders,
+    payload: { requestId: 'api-bad-analyze', freeSlots: 1, refs: ['agent.analyze@1'] },
   });
+  assert.equal(analyzePoll.statusCode, 200, analyzePoll.body);
   const analyzeTask = analyzePoll.json().data.task;
   const badReport = await app.inject({
     method: 'POST',
-    url: `/api/tasks/${analyzeTask.id}/report`,
-    headers,
+    url: `/api/v2/tasks/${analyzeTask.id}/report`,
+    headers: workerHeaders,
     payload: {
+      sessionId,
+      leaseToken: analyzeTask.leaseToken,
       attempt: analyzeTask.attempt,
       status: 'SUCCEEDED',
       output: { ...analyzeOutput, score: 120 },
+      execution: demo.capabilities.getByRef('agent.analyze@1').runtime,
+      usage: { modelTokens: 70 },
     },
   });
-  assert.equal(badReport.statusCode, 422);
+  assert.equal(badReport.statusCode, 422, badReport.body);
   assert.equal(badReport.json().code, 'CONTRACT_VIOLATION');
 
   const detail = await app.inject({
@@ -273,10 +349,11 @@ test('API: invalid capability output returns 422 and never advances to persist',
 
   const persistPoll = await app.inject({
     method: 'POST',
-    url: '/api/tasks/poll',
-    headers,
-    payload: { workerId: 'api-worker', taskTypes: ['business.persist'] },
+    url: `/api/v2/worker-sessions/${sessionId}/poll`,
+    headers: workerHeaders,
+    payload: { requestId: 'api-bad-persist', freeSlots: 1, refs: ['business.persist@1'] },
   });
+  assert.equal(persistPoll.statusCode, 200, persistPoll.body);
   assert.equal(persistPoll.json().data.task, null);
 });
 

@@ -16,12 +16,15 @@ import {
   type CatalogWorkflowSource,
 } from '../../modules/governance/backend/public.ts';
 import {
+  WorkerSessionService,
   WorkflowRegistry,
   WorkflowRuntime,
+  buildLocalReleaseManifest,
   createTaskStatsProvider,
   ensureOrchestrationSchema,
   loadWorkflowDefinitions,
 } from '../../modules/orchestration/backend/public.ts';
+import { createSessionHandle } from './v2-session-helper.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
@@ -174,6 +177,38 @@ function fixture(t: test.TestContext, options: { secondOwner?: string } = {}) {
     now: () => clock,
     defaultModelTokenBudget: 100_000,
   });
+  const principal = {
+    principalId: 'b1-worker',
+    token: 'b1-token',
+    scopes: [{ tenantId: context.tenantId, appId: context.appId }],
+    storageScope: 'shared-store',
+  };
+  const releases = [
+    buildLocalReleaseManifest(capabilities.list(), {
+      releaseId: 'b1-release',
+      build: 'b1-test',
+    }),
+  ];
+  const sessions = new WorkerSessionService({
+    db,
+    contracts,
+    capabilities,
+    now: () => clock,
+    identity: { mode: 'local', principals: [principal] },
+    releases,
+  });
+  const handle = (refs: string[]) =>
+    createSessionHandle({
+      sessions,
+      runtime,
+      capabilities,
+      context,
+      principal,
+      releaseId: 'b1-release',
+      refs,
+      instanceId: 'b1-worker',
+      bootId: 'b1-boot',
+    });
   const app = Fastify({ logger: false });
   registerGovernanceRoutes(app, {
     capabilities,
@@ -192,6 +227,7 @@ function fixture(t: test.TestContext, options: { secondOwner?: string } = {}) {
     app,
     runtime,
     db,
+    handle,
     heartbeatStore,
     setClock(iso: string) {
       clock = new Date(iso);
@@ -297,13 +333,13 @@ test('A02 空队列、跨作用域与同键两版本按精确版本互斥计数'
   assertCounts(service(data, 'crawler-service'), { queuedTasks: 2, activeTasks: 2 });
   assertCounts(data.summary, { queuedTasks: 2, activeTasks: 2 });
 
-  const leased = h.runtime.pollTask({
-    workerId: 'instance-a',
-    taskTypes: ['crawler.fetch'],
-    context,
-  });
-  assert.ok(leased);
-  assert.equal(leased.capabilityVersion, 1);
+  const leaseRow = h.db
+    .prepare("SELECT id, capability_version FROM tasks WHERE process_id = (SELECT id FROM processes WHERE business_key = 'ORDER-V2')")
+    .get() as { id: string; capability_version: number };
+  assert.equal(leaseRow.capability_version, 1);
+  h.db
+    .prepare("UPDATE tasks SET state = 'LEASED', worker_id = 'instance-a', deadline_at = ? WHERE id = ?")
+    .run(new Date(Date.parse(T0) + 90_000).toISOString(), leaseRow.id);
   data = await services(h.app);
   const afterLease = service(data, 'crawler-service');
   assertCounts(afterLease, { queuedTasks: 1, leasedTasks: 1, activeTasks: 2 });
@@ -343,26 +379,19 @@ test('A02 空队列、跨作用域与同键两版本按精确版本互斥计数'
 test('A02 退避、可领取与未扫描执行截止分开计数且查询不改变状态', async (t) => {
   const h = fixture(t);
   start(h.runtime, 'ORDER-RETRY', 2);
-  const first = h.runtime.pollTask({
-    workerId: 'retry-worker',
-    taskTypes: ['crawler.fetch'],
-    context,
-  });
+  const worker = h.handle(['crawler.fetch@1']);
+  const first = worker.poll(['crawler.fetch@1']);
   assert.ok(first);
   assert.equal(first.capabilityVersion, 1);
-  const failed = h.runtime.reportTask(
-    first.id,
-    {
-      attempt: 1,
-      status: 'FAILED',
-      error: {
-        code: 'SOURCE_UNAVAILABLE',
-        message: 'simulated transient failure',
-        retryable: true,
-      },
+  const failed = worker.report(first, {
+    attempt: 1,
+    status: 'FAILED',
+    error: {
+      code: 'SOURCE_UNAVAILABLE',
+      message: 'simulated transient failure',
+      retryable: true,
     },
-    context,
-  );
+  });
   assert.equal(failed.process.state, 'RUNNING');
   assert.equal(failed.task.state, 'FAILED');
 
@@ -388,11 +417,7 @@ test('A02 退避、可领取与未扫描执行截止分开计数且查询不改�
     activeTasks: 1,
   });
 
-  const second = h.runtime.pollTask({
-    workerId: 'retry-worker',
-    taskTypes: ['crawler.fetch'],
-    context,
-  });
+  const second = worker.poll(['crawler.fetch@1']);
   assert.ok(second);
   assert.equal(second.attempt, 2);
   data = await services(h.app);

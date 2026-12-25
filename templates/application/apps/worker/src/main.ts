@@ -1,10 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import {
   ContractRegistry,
+  executionContractDigest,
   loadGeneratedModuleAssets,
 } from '../../../vendor/ains/foundation/runtime/contracts/index.js';
-import { runWorkerLoop, type WorkerContribution, type CreateWorker } from '../../../vendor/ains/foundation/runtime/worker/index.js';
+import {
+  runSessionWorker,
+  runWorkerLoop,
+  type WorkerContribution,
+  type CreateWorker,
+  type WorkerSessionBinding,
+} from '../../../vendor/ains/foundation/runtime/worker/index.js';
 import type { PolledTask, TaskReport } from '../../../vendor/ains/foundation/runtime/contracts/protocol.js';
 import { CapabilityRegistry } from '../../../vendor/ains/foundation/runtime/contracts/capabilities.js';
 import { modules as workerModules } from '../../../.ains/generated/registry/worker.js';
@@ -41,9 +49,19 @@ export async function runWorker(): Promise<void> {
   const capabilities = new CapabilityRegistry(contracts, assets.capabilityDirs);
   const handlers = new Map<string, WorkerContribution>();
   const workers: WorkerContribution[] = [];
+  function declaredSelector(type: string): string {
+    if (type.includes('@') || !type.includes('.')) return type;
+    // Explicit compatibility: a bare capability key only maps to the original @1.
+    return `${type}@1`;
+  }
+  function taskSelector(task: PolledTask): string {
+    return task.capabilityKey && task.capabilityVersion
+      ? `${task.capabilityKey}@${task.capabilityVersion}`
+      : task.taskType;
+  }
   function handler(task: PolledTask) {
-    const value = handlers.get(task.taskType);
-    if (!value) throw new Error('Unknown task type: ' + task.taskType);
+    const value = handlers.get(taskSelector(task));
+    if (!value) throw new Error('Unknown task capability: ' + taskSelector(task));
     return value;
   }
   let stopping = false;
@@ -62,24 +80,65 @@ export async function runWorker(): Promise<void> {
       const worker = create({ capabilities, dataDir: config.dataDir, workerDbPath: config.workerDbPath });
       workers.push(worker);
       for (const type of worker.taskTypes) {
-        if (handlers.has(type)) throw new Error('Duplicate worker task type: ' + type);
-        handlers.set(type, worker);
+        const selector = declaredSelector(type);
+        if (handlers.has(selector)) throw new Error('Duplicate worker capability: ' + selector);
+        handlers.set(selector, worker);
       }
     }
     if (!handlers.size) return;
-    await runWorkerLoop({
-      config: {
-        baseUrl: config.baseUrl,
-        tenantId: config.tenantId,
-        appId: config.appId,
-        workerId: config.workerId,
-      },
-      taskTypes: [...handlers.keys()],
-      executeTask: (task) => handler(task).executeTask(task),
-      shouldDropReport: (task, result) => handler(task).shouldDropReport?.(task, result) ?? false,
-      shouldStop: () => stopping,
-      logger: console,
-    });
+    const capabilityBindings: WorkerSessionBinding[] = Array.from(handlers.keys())
+      .filter((selector) => selector.includes('@') && capabilities.has(selector))
+      .map((ref) => ({
+        ref,
+        digestFormat: 'execution-v2',
+        contractDigest: executionContractDigest(capabilities.getByRef(ref)),
+      }));
+    const legacyTaskTypes = Array.from(handlers.keys()).filter(
+      (selector) => !selector.includes('@') && !selector.includes('.'),
+    );
+    const runs: Array<Promise<void>> = [];
+    if (capabilityBindings.length > 0) {
+      runs.push(
+        runSessionWorker({
+          config: {
+            baseUrl: config.baseUrl,
+            tenantId: config.tenantId,
+            appId: config.appId,
+            instanceId: config.workerId,
+            bootId: randomUUID(),
+            releaseId: process.env.AINS_RELEASE_ID ?? 'local-build',
+            maxConcurrency: 1,
+            principalId: process.env.WORKER_PRINCIPAL ?? 'local-worker',
+            token: process.env.WORKER_TOKEN ?? 'local-worker-token',
+          },
+          bindings: capabilityBindings,
+          executeTask: (task) => handler(task).executeTask(task),
+          shouldDropReport: (task, result) =>
+            handler(task).shouldDropReport?.(task, result) ?? false,
+          shouldStop: () => stopping,
+          logger: console,
+        }),
+      );
+    }
+    if (legacyTaskTypes.length > 0) {
+      runs.push(
+        runWorkerLoop({
+          config: {
+            baseUrl: config.baseUrl,
+            tenantId: config.tenantId,
+            appId: config.appId,
+            workerId: config.workerId,
+          },
+          taskTypes: legacyTaskTypes,
+          executeTask: (task) => handler(task).executeTask(task),
+          shouldDropReport: (task, result) =>
+            handler(task).shouldDropReport?.(task, result) ?? false,
+          shouldStop: () => stopping,
+          logger: console,
+        }),
+      );
+    }
+    await Promise.all(runs);
   } finally {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);

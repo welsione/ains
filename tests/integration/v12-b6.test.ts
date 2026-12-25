@@ -1476,17 +1476,27 @@ test('A15 平台重启后租约、暂停、排空、预留保留，过期任务�
 
   // A queued analyze task holds a reservation before the restart.
   const reserveProcess = h.startProcess('ORDER-RESTART-RESERVE', 2);
-  const seedFetch = h.runtime.pollTask({
-    workerId: 'seed',
-    taskTypes: ['crawler.fetch@1'],
-    context: { tenantId: 't1', appId: 'a1', userId: 'seed' },
-  });
-  assert.ok(seedFetch);
-  h.runtime.reportTask(
-    seedFetch.id,
-    { attempt: 1, status: 'SUCCEEDED', output: { contentRef: 'object://demo-content/b6/reserve.html' } },
-    { tenantId: 't1', appId: 'a1', userId: 'seed' },
+  const seedPoll = await h.poll(
+    session.sessionId,
+    { requestId: 'b6-restart-seed-fetch', freeSlots: 1, refs: ['crawler.fetch@1'] },
+    session.headers,
   );
+  assert.equal(seedPoll.statusCode, 200, seedPoll.body);
+  const seedFetch = seedPoll.json().data.task;
+  assert.ok(seedFetch);
+  const seedReport = await h.report(
+    seedFetch.id,
+    {
+      sessionId: session.sessionId,
+      leaseToken: seedFetch.leaseToken,
+      attempt: seedFetch.attempt,
+      status: 'SUCCEEDED',
+      output: { contentRef: 'object://demo-content/b6/reserve.html' },
+      execution: h.capabilities.getByRef('crawler.fetch@1').runtime,
+    },
+    session.headers,
+  );
+  assert.equal(seedReport.statusCode, 200, seedReport.body);
   const reservedTask = h.runtime
     .getProcess(reserveProcess.id, { tenantId: 't1', appId: 'a1', userId: 'op' })
     .tasks.find((task) => task.stepId === 'analyze');

@@ -19,7 +19,12 @@ export { validateCapabilityWorkflow } from './workflow-binding.js';
 export type { CapabilityContractResolver } from './workflow-binding.js';
 export { createTaskStatsProvider } from './task-stats.js';
 export type { TaskStatsProvider } from './task-stats.js';
-export { ensureOrchestrationSchema } from '../database/schema.js';
+export {
+  ensureOrchestrationSchema,
+  assertDatabaseEnvironment,
+  normalizeEnvironmentName,
+  DATABASE_ENVIRONMENT_META_KEY,
+} from '../database/schema.js';
 export { registerOrchestrationRoutes, workflowContextForResponse } from './routes.js';
 export type { OrchestrationRouteDependencies, RegisterOrchestrationRoutes } from './routes.js';
 export { buildWorkflowManagement } from './management.js';

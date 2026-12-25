@@ -188,6 +188,7 @@ function fixture(
     capabilities,
     heartbeatStore,
     now: () => clock,
+    environment: 'test',
     defaultModelTokenBudget: 100_000,
   });
   const sessions = new WorkerSessionService({

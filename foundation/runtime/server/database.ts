@@ -89,15 +89,26 @@ export function openDatabaseConnection(
   return db;
 }
 
+function tableHasColumn(db: DatabaseConnection, table: string, column: string): boolean {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return columns.some((row) => row.name === column);
+}
+
 export function ensureColumn(
   db: DatabaseConnection,
   table: string,
   column: string,
   definition: string,
 ): void {
-  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  if (!columns.some((row) => row.name === column)) {
+  if (tableHasColumn(db, table, column)) return;
+  try {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/duplicate column name/i.test(message) && tableHasColumn(db, table, column)) {
+      return;
+    }
+    throw error;
   }
 }
 

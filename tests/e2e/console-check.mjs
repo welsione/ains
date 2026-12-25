@@ -79,7 +79,11 @@ try {
       body: JSON.stringify({ workerId: 'worker-01', taskTypes: ['crawler.fetch', 'agent.analyze'] }),
     });
     assert.equal(poll.status, 200);
-    assert.ok((await poll.json()).data.task);
+    assert.equal(
+      (await poll.json()).data.task,
+      null,
+      'legacy poll must not claim the v2 capability task',
+    );
     const waitStarted = Date.now();
     let onlineCount = 0;
     while (Date.now() - waitStarted < 8000) {

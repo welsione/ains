@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { contractError } from '../core/errors.js';
+import {
+  normalizePageApiDeclaration,
+  pageApiReferenceError,
+  pageComponentTypeSafetyError,
+} from './allowlists.js';
 
 export const ALLOWED_PAGE_TYPES = new Set([
   'page',
@@ -20,7 +25,6 @@ export const ALLOWED_PAGE_TYPES = new Set([
   'mapping',
   'button',
   'operation',
-  'tpl',
   'service',
 ]);
 
@@ -36,12 +40,77 @@ export interface PageValidationOptions {
   allowedApiUrls?: Set<string>;
 }
 
+export function createPageValidationOptions(options: {
+  allowedTypes?: Iterable<string>;
+  allowedApiUrls?: Iterable<string>;
+} = {}): PageValidationOptions {
+  const allowedTypes = new Set(ALLOWED_PAGE_TYPES);
+  for (const type of options.allowedTypes ?? []) {
+    const error = pageComponentTypeSafetyError(type);
+    if (error) {
+      throw contractError(
+        'PAGE_CONTRACT_VIOLATION',
+        `Unsafe page component type in allowlist: ${String(type)} (${error})`,
+      );
+    }
+    allowedTypes.add(type);
+  }
+  const allowedApiUrls = new Set(ALLOWED_API_URLS);
+  for (const api of options.allowedApiUrls ?? []) {
+    const normalized = normalizePageApiDeclaration(api);
+    if ('error' in normalized) {
+      throw contractError(
+        'PAGE_CONTRACT_VIOLATION',
+        `Unsafe page API URL in allowlist: ${String(api)} (${normalized.error})`,
+      );
+    }
+    allowedApiUrls.add(normalized.value);
+  }
+  return { allowedTypes, allowedApiUrls };
+}
+
+const FORBIDDEN_PAGE_KEYS = new Set([
+  'script',
+  'eval',
+  'beforeeval',
+  'runscript',
+  'expression',
+  'dangerouslysetinnerhtml',
+  '__html',
+  'innerhtml',
+  'outerhtml',
+  'srcdoc',
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+const ALLOWED_ON_PREFIX_PAGE_KEYS = new Set([
+  'onlyleaf',
+  'onlychildren',
+]);
+
+function isForbiddenPageKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (FORBIDDEN_PAGE_KEYS.has(lower)) return true;
+  if (lower.length >= 4 && lower.startsWith('on')) {
+    return !ALLOWED_ON_PREFIX_PAGE_KEYS.has(lower);
+  }
+  return false;
+}
+
 function containsForbiddenPageLogic(value: unknown, trail: string): void {
   if (typeof value === 'string') {
     if (/<script\b|\beval\s*\(|new\s+Function\b|javascript:/i.test(value)) {
       throw contractError(
         'PAGE_CONTRACT_VIOLATION',
         `Page ${trail} contains executable script content`,
+      );
+    }
+    if (/<[^>]*[\s/]on\w+\s*=/i.test(value)) {
+      throw contractError(
+        'PAGE_CONTRACT_VIOLATION',
+        `Page ${trail} contains an inline event handler attribute`,
       );
     }
     const expressions = value.matchAll(/\$\{([^}]*)\}/g);
@@ -61,7 +130,7 @@ function containsForbiddenPageLogic(value: unknown, trail: string): void {
   }
   if (value && typeof value === 'object') {
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (['script', 'eval', 'beforeEval', 'runScript', 'expression'].includes(key)) {
+      if (isForbiddenPageKey(key)) {
         throw contractError(
           'PAGE_CONTRACT_VIOLATION',
           `Page ${trail}.${key} is not an allowed configuration key`,
@@ -78,6 +147,24 @@ export function validatePageDefinition(raw: unknown, options: PageValidationOpti
   }
   const allowedTypes = options.allowedTypes ?? ALLOWED_PAGE_TYPES;
   const allowedApiUrls = options.allowedApiUrls ?? ALLOWED_API_URLS;
+  for (const type of allowedTypes) {
+    const error = pageComponentTypeSafetyError(type);
+    if (error) {
+      throw contractError(
+        'PAGE_CONTRACT_VIOLATION',
+        `Unsafe page component type in allowlist: ${String(type)} (${error})`,
+      );
+    }
+  }
+  for (const api of allowedApiUrls) {
+    const normalized = normalizePageApiDeclaration(api);
+    if ('error' in normalized) {
+      throw contractError(
+        'PAGE_CONTRACT_VIOLATION',
+        `Unsafe page API URL in allowlist: ${String(api)} (${normalized.error})`,
+      );
+    }
+  }
   const page = raw as {
     pageId?: unknown;
     schemaVersion?: unknown;
@@ -94,6 +181,32 @@ export function validatePageDefinition(raw: unknown, options: PageValidationOpti
     throw contractError('PAGE_CONTRACT_VIOLATION', 'Invalid page contract envelope');
   }
 
+  const inspectResourceValue = (api: unknown, trail: string): void => {
+    if (typeof api === 'string') {
+      const error = pageApiReferenceError(api, allowedApiUrls);
+      if (error) {
+        const message = error === 'non-allowlisted data source'
+          ? `Page ${trail} references non-allowlisted data source: ${api}`
+          : `Page ${trail} references invalid or unsafe data source: ${api} (${error})`;
+        throw contractError('PAGE_CONTRACT_VIOLATION', message);
+      }
+      return;
+    }
+    if (Array.isArray(api)) {
+      api.forEach((item, index) => inspectResourceValue(item, `${trail}[${index}]`));
+      return;
+    }
+    if (api && typeof api === 'object') {
+      const record = api as Record<string, unknown>;
+      if (Object.hasOwn(record, 'url')) {
+        inspectResourceValue(record.url, `${trail}.url`);
+      }
+    }
+  };
+  const isResourceKey = (key: string): boolean => {
+    const lower = key.toLowerCase();
+    return /api$/i.test(key) || lower === 'url' || lower === 'source';
+  };
   const walk = (node: unknown, trail: string): void => {
     if (Array.isArray(node)) {
       node.forEach((item, index) => walk(item, `${trail}[${index}]`));
@@ -107,29 +220,9 @@ export function validatePageDefinition(raw: unknown, options: PageValidationOpti
         `Page ${trail} uses unregistered component type: ${record.type}`,
       );
     }
-    const inspectApi = (api: unknown): void => {
-      if (typeof api === 'string') {
-        if (!allowedApiUrls.has(api)) {
-          throw contractError(
-            'PAGE_CONTRACT_VIOLATION',
-            `Page ${trail} references non-allowlisted data source: ${api}`,
-          );
-        }
-      } else if (api && typeof api === 'object') {
-        const url = (api as { url?: unknown }).url;
-        if (typeof url === 'string' && !allowedApiUrls.has(url)) {
-          throw contractError(
-            'PAGE_CONTRACT_VIOLATION',
-            `Page ${trail} references non-allowlisted data source: ${url}`,
-          );
-        }
-      }
-    };
-    if (Object.hasOwn(record, 'api')) inspectApi(record.api);
     for (const [key, child] of Object.entries(record)) {
-      if (key === 'api') continue;
-      if (typeof child === 'string' && key === 'url' && record.type === 'service') {
-        inspectApi(child);
+      if (isResourceKey(key)) {
+        inspectResourceValue(child, `${trail}.${key}`);
       }
       walk(child, `${trail}.${key}`);
     }

@@ -1,8 +1,191 @@
 import type { DatabaseConnection } from '../../../foundation/runtime/server/database.js';
-import { ensureColumn } from '../../../foundation/runtime/server/database.js';
+import { ensureColumn, runInTransaction } from '../../../foundation/runtime/server/database.js';
+import { HttpError } from '../../../foundation/runtime/core/errors.js';
 
-export function ensureOrchestrationSchema(db: DatabaseConnection): void {
+export const DATABASE_ENVIRONMENT_META_KEY = 'environment';
+
+const ENVIRONMENT_TABLES = [
+  'worker_sessions',
+  'session_capabilities',
+  'management_events',
+  'reconciliation_items',
+  'request_receipts',
+  'policy_scopes',
+  'runtime_policies',
+  'capability_lifecycle',
+  'change_previews',
+  'console_commands',
+] as const;
+
+export function normalizeEnvironmentName(value: unknown): string {
+  if (typeof value !== 'string') return 'local';
+  const normalized = value.trim().toLowerCase();
+  return normalized || 'local';
+}
+
+function environmentMismatch(
+  message = 'Database is bound to a different environment',
+): HttpError {
+  return new HttpError(409, 'ENVIRONMENT_MISMATCH', message);
+}
+
+function isReadOnlyConnection(db: DatabaseConnection): boolean {
+  try {
+    const row = db.prepare('PRAGMA query_only').get() as { query_only?: number } | undefined;
+    return Number(row?.query_only) === 1;
+  } catch {
+    return false;
+  }
+}
+
+function tableExists(db: DatabaseConnection, table: string): boolean {
+  const row = db
+    .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(table);
+  return Boolean(row);
+}
+
+function tableHasColumn(db: DatabaseConnection, table: string, column: string): boolean {
+  if (!tableExists(db, table)) return false;
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return columns.some((item) => item.name === column);
+}
+
+function readBoundEnvironment(db: DatabaseConnection): string | undefined {
+  if (!tableHasColumn(db, 'ains_database_meta', 'value')) return undefined;
+  const row = db
+    .prepare('SELECT value FROM ains_database_meta WHERE key = ?')
+    .get(DATABASE_ENVIRONMENT_META_KEY) as { value: string } | undefined;
+  return row ? normalizeEnvironmentName(row.value) : undefined;
+}
+
+function collectExistingEnvironments(db: DatabaseConnection): Set<string> {
+  const values = new Set<string>();
+  for (const table of ENVIRONMENT_TABLES) {
+    if (!tableHasColumn(db, table, 'environment')) continue;
+    const rows = db
+      .prepare(`SELECT DISTINCT environment FROM ${table} WHERE environment IS NOT NULL`)
+      .all() as Array<{ environment: string }>;
+    for (const row of rows) {
+      if (typeof row.environment !== 'string') continue;
+      const trimmed = row.environment.trim();
+      if (!trimmed) continue;
+      values.add(trimmed.toLowerCase());
+    }
+  }
+  return values;
+}
+
+function writeEnvironmentBinding(
+  db: DatabaseConnection,
+  environment: string,
+  now: () => Date,
+): void {
+  if (!tableExists(db, 'ains_database_meta')) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ains_database_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+  }
+  const at = now().toISOString();
+  try {
+    db.prepare(
+      `INSERT INTO ains_database_meta (key, value, updated_at) VALUES (?, ?, ?)`,
+    ).run(DATABASE_ENVIRONMENT_META_KEY, environment, at);
+  } catch (error) {
+    const current = readBoundEnvironment(db);
+    if (current === environment) return;
+    if (current !== undefined) throw environmentMismatch();
+    throw error;
+  }
+  const stored = readBoundEnvironment(db);
+  if (stored !== undefined && stored !== environment) throw environmentMismatch();
+}
+
+export function assertDatabaseEnvironment(
+  db: DatabaseConnection,
+  environment: unknown,
+  options: { now?: () => Date } = {},
+): string {
+  const normalized = normalizeEnvironmentName(environment);
+  const now = options.now ?? (() => new Date());
+  const bound = readBoundEnvironment(db);
+  if (bound !== undefined) {
+    if (bound !== normalized) throw environmentMismatch();
+    return normalized;
+  }
+  const existing = collectExistingEnvironments(db);
+  if (existing.size > 1) {
+    throw environmentMismatch('Database contains conflicting environment records');
+  }
+  if (existing.size === 1) {
+    const only = Array.from(existing)[0];
+    if (only !== normalized) throw environmentMismatch();
+  }
+  if (!isReadOnlyConnection(db)) {
+    writeEnvironmentBinding(db, normalized, now);
+  }
+  return normalized;
+}
+
+export function ensureOrchestrationSchema(
+  db: DatabaseConnection,
+  options: { environment?: string; now?: () => Date } = {},
+): void {
+  const requested = options.environment === undefined
+    ? undefined
+    : normalizeEnvironmentName(options.environment);
+  const now = options.now ?? (() => new Date());
+  if (isReadOnlyConnection(db)) {
+    const bound = readBoundEnvironment(db);
+    if (bound !== undefined) {
+      if (requested !== undefined && bound !== requested) throw environmentMismatch();
+      return;
+    }
+    const existing = collectExistingEnvironments(db);
+    if (existing.size > 1) {
+      throw environmentMismatch('Database contains conflicting environment records');
+    }
+    if (existing.size === 1) {
+      const only = Array.from(existing)[0];
+      if (requested !== undefined && requested !== only) throw environmentMismatch();
+    }
+    return;
+  }
+  runInTransaction(db, () => {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS ains_database_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  const bound = readBoundEnvironment(db);
+  if (bound !== undefined && requested !== undefined && bound !== requested) {
+    throw environmentMismatch();
+  }
+  let existing: Set<string> | undefined;
+  if (bound === undefined) {
+    existing = collectExistingEnvironments(db);
+    if (existing.size > 1) {
+      throw environmentMismatch('Database contains conflicting environment records');
+    }
+    if (existing.size === 1) {
+      const only = Array.from(existing)[0];
+      if (requested !== undefined && requested !== only) throw environmentMismatch();
+    }
+  }
+  const targetEnvironment = bound ?? requested ?? (existing?.size === 1 ? Array.from(existing)[0] : undefined);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ains_database_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS processes (
       id TEXT PRIMARY KEY,
       tenant_id TEXT NOT NULL,
@@ -319,6 +502,23 @@ export function ensureOrchestrationSchema(db: DatabaseConnection): void {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_tasks_scope_capability_created
       ON tasks (tenant_id, app_id, capability_key, capability_version, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_tasks_queue_poll
+      ON tasks (tenant_id, app_id, available_at, created_at, id)
+      WHERE state = 'QUEUED'
+        AND capability_key IS NOT NULL
+        AND capability_version IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_tasks_leased_deadline
+      ON tasks (state, deadline_at, id)
+      WHERE state = 'LEASED';
+    CREATE INDEX IF NOT EXISTS idx_tasks_scope_leased_deadline
+      ON tasks (tenant_id, app_id, deadline_at, id)
+      WHERE state = 'LEASED';
+    CREATE INDEX IF NOT EXISTS idx_tasks_queued_deadline
+      ON tasks (state, queue_deadline_at, id)
+      WHERE state = 'QUEUED' AND queue_deadline_at IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_tasks_scope_queued_deadline
+      ON tasks (tenant_id, app_id, queue_deadline_at, id)
+      WHERE state = 'QUEUED' AND queue_deadline_at IS NOT NULL;
   `);
   ensureColumn(db, 'events', 'event_id', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'events', 'schema_version', 'INTEGER NOT NULL DEFAULT 1');
@@ -363,4 +563,8 @@ export function ensureOrchestrationSchema(db: DatabaseConnection): void {
           AND c.app_id = change_previews.app_id
       );
   `);
+  if (bound === undefined && targetEnvironment !== undefined) {
+    writeEnvironmentBinding(db, targetEnvironment, now);
+  }
+  });
 }
