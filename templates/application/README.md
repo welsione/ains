@@ -2,6 +2,8 @@
 
 由 AINS（AI Native Scaffold）生成的应用骨架：平台运行时位于 `vendor/ains/`，业务模块位于 `modules/`，宿主位于 `apps/`。
 
+> **AI 协作入口**：修改业务模块前先阅读 [AGENTS.md](AGENTS.md) 与 [ains-dev 技能指引](.agents/skills/ains-dev/SKILL.md)，并运行 `pnpm context <module>`。
+
 ## 快速开始
 
 ```bash

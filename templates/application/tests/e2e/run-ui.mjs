@@ -53,6 +53,16 @@ function waitForOwnServer(child, expected) {
   });
 }
 
+function hasWorkerModules() {
+  try {
+    const manifestPath = path.join(root, '.ains/manifests/modules.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    return Array.isArray(manifest.modules) && manifest.modules.some((m) => Boolean(m.entries?.workers));
+  } catch {
+    return true;
+  }
+}
+
 const port = process.env.E2E_PORT ? Number(process.env.E2E_PORT) : await freePort();
 const tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ains-ui-e2e-'));
 const serverLog = path.join(tmpdir, 'server.log');
@@ -80,7 +90,9 @@ try {
     console.error(fs.readFileSync(serverLog, 'utf8').slice(-2000));
     process.exitCode = 1;
   } else {
-    worker = startProcess(process.execPath, ['--import', 'tsx', 'apps/worker/src/main.ts'], env, workerLog);
+    if (hasWorkerModules()) {
+      worker = startProcess(process.execPath, ['--import', 'tsx', 'apps/worker/src/main.ts'], env, workerLog);
+    }
     env.AINS_UI_LOCAL_URL = env.PLATFORM_URL;
     const result = spawnSync(process.execPath, ['tests/e2e/ui-check.mjs'], {
       cwd: root,
@@ -90,8 +102,10 @@ try {
     if (result.status !== 0) {
       console.error('--- server log ---');
       console.error(fs.readFileSync(serverLog, 'utf8').slice(-2000));
-      console.error('--- worker log ---');
-      console.error(fs.readFileSync(workerLog, 'utf8').slice(-4000));
+      if (fs.existsSync(workerLog)) {
+        console.error('--- worker log ---');
+        console.error(fs.readFileSync(workerLog, 'utf8').slice(-4000));
+      }
       process.exitCode = result.status ?? 1;
     }
   }

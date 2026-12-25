@@ -11,8 +11,8 @@ const tools = path.dirname(fileURLToPath(import.meta.url));
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const [command, id, ...args] = process.argv.slice(2);
 
-function run(executable, argv) {
-  const result = spawnSync(executable, argv, { cwd: root, stdio: 'inherit' });
+function run(executable, argv, env = process.env) {
+  const result = spawnSync(executable, argv, { cwd: root, env, stdio: 'inherit' });
   if (result.status !== 0) throw new Error(result.error?.message ?? argv.join(' ') + ' failed');
 }
 
@@ -80,27 +80,21 @@ export const contribution = recordsPage(model);
 `,
     ['frontend/pages/' + id + '.page.v1.json']: json(page),
     'tests/records.test.ts': `import test from 'node:test';
-import assert from 'node:assert/strict';
 import { buildRootApp } from '../../../${runtime.startsWith('vendor/') ? 'vendor/ains/' : ''}apps/server/src/app.js';
 import { modules } from '../../../.ains/generated/registry/server.js';
+import { assertRecordInvariants } from '../../../${runtime}/server/index.js';
 
 test('${id}: CRUD, version conflicts and scope isolation', async t => {
   const { app } = await buildRootApp({ modules, dbPath: ':memory:', serveStatic: false });
   t.after(() => app.close());
-  const url = '${base}';
-  const values = { name: '示例', status: '启用' };
-  const create = await app.inject({ method: 'POST', url, payload: values });
-  assert.equal(create.statusCode, 201, create.body);
-  const item = url + '/' + create.json().data.id;
-  assert.equal((await app.inject({ method: 'POST', url, payload: { ...values, unknown: 1 } })).statusCode, 422);
-  assert.equal((await app.inject({ method: 'GET', url: item, headers: { 'x-tenant-id': 'other' } })).statusCode, 404);
-  assert.equal((await app.inject({ method: 'GET', url, headers: { 'x-app-id': 'other' } })).json().data.total, 0);
-  const update = await app.inject({ method: 'POST', url: item + '/update', payload: { revision: 1, values: { ...values, name: 'Updated' } } });
-  assert.equal(update.json().data.revision, 2);
-  assert.equal((await app.inject({ method: 'GET', url: url + '?q=updated' })).json().data.total, 1);
-  assert.equal((await app.inject({ method: 'POST', url: item + '/delete', payload: { revision: 1 } })).statusCode, 409);
-  assert.equal((await app.inject({ method: 'POST', url: item + '/delete', payload: { revision: 2 } })).statusCode, 200);
-  assert.equal((await app.inject({ method: 'GET', url: item })).statusCode, 404);
+  await assertRecordInvariants({
+    app,
+    url: '${base}',
+    create: { name: '示例', status: '启用' },
+    update: { name: 'Updated', status: '启用' },
+    optionalKeys: ['notes'],
+    searchTerm: 'updated',
+  });
 });
 `,
     'README.md': `# ${title}
@@ -112,7 +106,7 @@ test('${id}: CRUD, version conflicts and scope isolation', async t => {
 
     { "city": { "title": "城市", "type": "string", "maxLength": 64 } }
 
-字段标签来自 properties.*.title，必填项来自 required。默认 React 表格和表单按 properties 顺序呈现。修改 frontend/pages/${id}.page.v1.json 只影响 AMIS 页面，不会重排默认 React 列表。
+字段标签来自 properties.*.title，必填项来自 required。默认 React 表格和表单按 properties 顺序呈现，无需复制重写 RecordsPage。修改 frontend/pages/${id}.page.v1.json 只影响 AMIS 页面，不会重排默认 React 列表。
 
 ## 改显示标题
 修改同一模型的 x-ains.title，保留作为 TypeScript 类型名的顶层 title。旧标准页的 schema.title 与模型一致时仍可用。如出现标题冲突，按提示删除旧页面中重复的 schema.title。
@@ -121,7 +115,7 @@ test('${id}: CRUD, version conflicts and scope isolation', async t => {
 在 backend/public.ts 的 registerServer 中把 beforeSave 作为 recordRoutes 的第二个参数。同步抛错或返回被拒绝的 Promise 都会阻止写入。异步校验要等待所有检查完成。修改页面时保留 frontend/public.ts 的 contribution 导出。
 
 ## 验收
-同步更新 tests/records.test.ts 的样例和业务断言。修改模型后用 pnpm generate:contracts 刷新生成物，并重启 API。运行 pnpm verify:module ${id} 快速反馈。在独立应用中再运行 pnpm verify 验收浏览器流程。若自动生成的输入不满足业务规则，可在本模块 tests/ui-fixtures.json 中指定 create 和 update 样例。
+在 tests/records.test.ts 中复用 assertRecordInvariants 覆盖通用隔离、422、409 与省略行为，并补上新增字段边界与业务规则断言。修改模型后用 pnpm generate:contracts 刷新生成物，并重启 API。运行 pnpm verify:module ${id} 快速反馈。在独立应用中再运行 pnpm verify 验收浏览器流程。若自动生成的输入不满足业务规则，可在本模块 tests/ui-fixtures.json 中指定 create 和 update 样例。
 `,
   };
 }
@@ -280,7 +274,9 @@ function standardRecordContext(module) {
   const backendEntry = module.entries?.backend?.relative;
   const frontendEntry = module.entries?.frontend?.relative;
   const immutable = ['.ains/generated', '.ains/manifests'];
-  if (fs.existsSync(path.join(root, 'vendor/ains'))) immutable.push('vendor/ains');
+  const hasVendor = fs.existsSync(path.join(root, 'vendor/ains'));
+  if (hasVendor) immutable.push('vendor/ains');
+  const runtimePrefix = hasVendor ? 'vendor/ains/foundation/runtime' : 'foundation/runtime';
   return {
     source: schemaRel,
     modelId: selected.info.id,
@@ -325,6 +321,16 @@ function standardRecordContext(module) {
         note: '导出名必须是 contribution。默认记录页由 recordsPage(model) 提供',
       } : null,
     },
+    platformGuarantees: [
+      'recordRoutes 已内置 /api/records/<id> 增删改查、响应信封、x-tenant-id/x-app-id 隔离、Schema 422 拒写、可选字段省略不落库、乐观锁 409 与 q 搜索',
+      'recordsPage(model) 已内置按 Schema 顺序渲染的列表/新增/编辑/查询弹窗、中文 role=alert 报错与草稿保留、整数与数字输入（含非法符号/小数/范围）客户端拦截、删除全字段复核与 375px 窄屏适配',
+      'pnpm verify 已内置 tests/e2e/record-check.mjs 按已启用模块 Schema 执行真实浏览器验收；若业务规则限制自动样例，在 modules/<id>/tests/ui-fixtures.json 指定 create/update',
+    ],
+    testHelper: {
+      importFrom: runtimePrefix + '/server/index.js',
+      symbol: 'assertRecordInvariants',
+      note: '复用通用增删改查/422/409/隔离/可选字段省略断言，手写测试聚焦新增字段边界与业务规则',
+    },
     tests: listModuleTests(module),
     immutable,
     restart: '修改模型、契约或后端扩展后需重启 API（已启动的 pnpm dev 或 pnpm start 服务）。pnpm generate:contracts 只重建派生文件',
@@ -365,9 +371,15 @@ function main() {
   }
   if (command !== 'verify') throw new Error('Unknown command');
   generate();
-  for (const script of ['check:contracts', 'typecheck', 'test:module']) {
-    run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', script === 'test:module' ? [script, id] : [script]);
-  }
+  run(process.execPath, [path.join(tools, 'contracts-cli.mjs'), 'check']);
+  const typecheckScript = fs.existsSync(path.join(tools, 'typecheck.mjs'))
+    ? path.join(tools, 'typecheck.mjs')
+    : path.join(tools, '../checks/typecheck.mjs');
+  run(process.execPath, [typecheckScript]);
+  const moduleRunner = fs.existsSync(path.join(tools, 'module-test-runner.mjs'))
+    ? path.join(tools, 'module-test-runner.mjs')
+    : path.join(tools, '../checks/module-test-runner.mjs');
+  run(process.execPath, [moduleRunner, id], { ...process.env, AINS_SKIP_GENERATE: '1' });
 }
 
 try { main(); } catch (error) {

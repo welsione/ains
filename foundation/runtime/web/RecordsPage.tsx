@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { apiGet, apiPost } from './api.js';
-import type { FrontendContribution } from './contributions.js';
+import type { FrontendContribution, PageContribution } from './contributions.js';
 
 interface FieldModel {
   title: string;
@@ -9,6 +9,10 @@ interface FieldModel {
   minLength?: number;
   maxLength?: number;
   pattern?: string;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
 }
 
 interface Model {
@@ -92,6 +96,22 @@ function messageForDetail(detail: Record<string, unknown>, field: FieldModel): s
       return `请选择有效的${field.title}`;
     case 'type':
       return `请填写有效的${field.title}`;
+    case 'minimum': {
+      const limit = limitFromDetail(detail, field.minimum, /[<>]=?\s*(-?\d+(?:\.\d+)?)/);
+      return limit !== undefined ? `${field.title}不能小于 ${limit}` : `${field.title}超出允许范围`;
+    }
+    case 'maximum': {
+      const limit = limitFromDetail(detail, field.maximum, /[<>]=?\s*(-?\d+(?:\.\d+)?)/);
+      return limit !== undefined ? `${field.title}不能大于 ${limit}` : `${field.title}超出允许范围`;
+    }
+    case 'exclusiveMinimum': {
+      const limit = limitFromDetail(detail, field.exclusiveMinimum, /[<>]=?\s*(-?\d+(?:\.\d+)?)/);
+      return limit !== undefined ? `${field.title}必须大于 ${limit}` : `${field.title}超出允许范围`;
+    }
+    case 'exclusiveMaximum': {
+      const limit = limitFromDetail(detail, field.exclusiveMaximum, /[<>]=?\s*(-?\d+(?:\.\d+)?)/);
+      return limit !== undefined ? `${field.title}必须小于 ${limit}` : `${field.title}超出允许范围`;
+    }
     default:
       return `${field.title}填写有误，请检查后重试。`;
   }
@@ -150,7 +170,7 @@ function describeLoadFailure(error: unknown): string {
   return '记录加载失败，请稍后重试。';
 }
 
-export function recordsPage(model: Model): FrontendContribution {
+export function recordsPage(model: Model): FrontendContribution & { pages: [PageContribution] } {
   const { title, id } = model['x-ains'];
   const url = '/api/records/' + id;
   const fields = Object.entries(model.properties);
@@ -305,12 +325,27 @@ export function recordsPage(model: Model): FrontendContribution {
             values[key] = raw;
           } else {
             const numeric = Number(raw);
-            if (!Number.isFinite(numeric)) {
-              errors[key] = field.type === 'integer'
-                ? `${field.title}必须是整数`
-                : `${field.title}必须是有效的数字`;
-            } else if (field.type === 'integer' && !Number.isInteger(numeric)) {
-              errors[key] = `${field.title}必须是整数`;
+            if (field.type === 'integer') {
+              if (!/^[+-]?\d+$/.test(raw) || !Number.isSafeInteger(numeric)) {
+                errors[key] = `${field.title}必须是整数`;
+                continue;
+              }
+            } else if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(raw) || !Number.isFinite(numeric)) {
+              errors[key] = `${field.title}必须是有效的数字`;
+              continue;
+            }
+            const hasMin = typeof field.minimum === 'number';
+            const hasMax = typeof field.maximum === 'number';
+            if (hasMin && hasMax && (numeric < field.minimum! || numeric > field.maximum!)) {
+              errors[key] = `${field.title}需在 ${field.minimum} 到 ${field.maximum} 之间`;
+            } else if (hasMin && numeric < field.minimum!) {
+              errors[key] = `${field.title}不能小于 ${field.minimum}`;
+            } else if (hasMax && numeric > field.maximum!) {
+              errors[key] = `${field.title}不能大于 ${field.maximum}`;
+            } else if (typeof field.exclusiveMinimum === 'number' && numeric <= field.exclusiveMinimum) {
+              errors[key] = `${field.title}必须大于 ${field.exclusiveMinimum}`;
+            } else if (typeof field.exclusiveMaximum === 'number' && numeric >= field.exclusiveMaximum) {
+              errors[key] = `${field.title}必须小于 ${field.exclusiveMaximum}`;
             } else {
               values[key] = numeric;
             }
@@ -444,11 +479,14 @@ export function recordsPage(model: Model): FrontendContribution {
               {field.enum ? <select {...shared}>
                 <option value="">请选择</option>
                 {field.enum.map(value => <option key={value} value={value}>{value}</option>)}
-              </select> : <input {...shared}
-                type={field.type === 'string' ? 'text' : 'number'}
+              </select> : <input
+                {...shared}
+                type="text"
+                inputMode={field.type === 'integer' ? 'numeric' : field.type === 'number' ? 'decimal' : undefined}
+                autoComplete={field.type === 'string' ? undefined : 'off'}
                 minLength={field.minLength}
                 maxLength={field.maxLength}
-                step={field.type === 'number' ? 'any' : field.type === 'integer' ? '1' : undefined} />}
+              />}
               {fieldError && <p id={errorId} className="field-error" role="alert">{fieldError}</p>}
             </div>;
           })}

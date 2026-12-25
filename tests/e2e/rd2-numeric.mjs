@@ -143,7 +143,16 @@ try {
   const scoreInput = dialog.getByLabel(scoreLabel);
   check('编辑弹窗读取原评分 12', (await scoreInput.inputValue()) === '12');
 
-  // 1. 清空后输入单独负号：浏览器 value 为空且 badInput=true，不能当成清空提交。
+  // 1. 整数字段使用 type="text" + inputMode="numeric"，单独负号保留在输入框内且不能提交。
+  const scoreAttrs = await scoreInput.evaluate((element) => ({
+    type: element.getAttribute('type'),
+    inputMode: element.getAttribute('inputmode'),
+  }));
+  check(
+    '整数控件使用 text + numeric inputMode',
+    scoreAttrs.type === 'text' && scoreAttrs.inputMode === 'numeric',
+    JSON.stringify(scoreAttrs),
+  );
   await nameInput.fill('待保存名称');
   await scoreInput.fill('');
   await scoreInput.pressSequentially('-');
@@ -151,7 +160,7 @@ try {
     value: element.value,
     badInput: element.validity.badInput,
   }));
-  check('单独负号触发数字控件 badInput', minusState.value === '' && minusState.badInput === true, JSON.stringify(minusState));
+  check('单独负号保留输入且不依赖浏览器 badInput', minusState.value === '-' && minusState.badInput === false, JSON.stringify(minusState));
   const postsBeforeMinus = posts.length;
   await dialog.getByRole('button', { name: '保存', exact: true }).click();
   const minusOutcome = await page
@@ -180,7 +189,7 @@ try {
     '单独负号保留其他输入、聚焦评分且未提交',
     (await nameInput.inputValue()) === '待保存名称' &&
       (await statusSelect.inputValue()) === statusValue &&
-      (await scoreInput.inputValue()) === '' &&
+      (await scoreInput.inputValue()) === '-' &&
       (await scoreInput.evaluate((element) => document.activeElement === element)) &&
       posts.length === postsBeforeMinus,
     JSON.stringify(posts.slice(postsBeforeMinus)),
@@ -192,6 +201,38 @@ try {
       afterMinus.values[scoreKey] === 12 &&
       afterMinus.values[nameKey] === '数字示例',
     JSON.stringify(afterMinus),
+  );
+  // 标准 Playwright fill('-') 也可直接写入并被同样拦截。
+  await scoreInput.fill('');
+  await page.waitForFunction(
+    (key) => {
+      const openDialog = document.querySelector('dialog[open]');
+      return Boolean(openDialog && openDialog.querySelector(`input[name="${key}"]`)?.getAttribute('aria-invalid') !== 'true');
+    },
+    scoreKey,
+  );
+  await scoreInput.fill('-');
+  const postsBeforeFillMinus = posts.length;
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  const fillMinusOutcome = await page
+    .waitForFunction(
+      (key) => {
+        const openDialog = document.querySelector('dialog[open]');
+        if (!openDialog) return 'closed';
+        const control = openDialog.querySelector(`input[name="${key}"]`);
+        return control?.getAttribute('aria-invalid') === 'true' ? 'error' : false;
+      },
+      scoreKey,
+      { timeout: 5000 },
+    )
+    .then((handle) => handle.jsonValue());
+  check(
+    'fill("-") 同样保留输入并被拦截且未提交',
+    fillMinusOutcome === 'error' &&
+      (await scoreInput.inputValue()) === '-' &&
+      (await scoreInput.evaluate((element) => document.activeElement === element)) &&
+      posts.length === postsBeforeFillMinus,
+    JSON.stringify({ fillMinusOutcome, value: await scoreInput.inputValue(), posts: posts.slice(postsBeforeFillMinus) }),
   );
   await shot(page, 'numeric-minus-error');
 

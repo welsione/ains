@@ -175,10 +175,12 @@ function copyTools(root, targetDir) {
       path.join(toolsDir, name),
     );
   }
-  fs.copyFileSync(
-    path.join(root, 'foundation/development/checks/clean.mjs'),
-    path.join(toolsDir, 'clean.mjs'),
-  );
+  for (const name of ['clean.mjs', 'typecheck.mjs']) {
+    fs.copyFileSync(
+      path.join(root, 'foundation/development/checks', name),
+      path.join(toolsDir, name),
+    );
+  }
   const moduleRunner = fs.readFileSync(path.join(root, 'foundation/development/checks/module-test-runner.mjs'), 'utf8');
   fs.writeFileSync(path.join(toolsDir, 'module-test-runner.mjs'), moduleRunner
     .replace('../generators/project-config.mjs', './project-config.mjs')

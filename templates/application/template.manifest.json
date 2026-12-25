@@ -2,9 +2,11 @@
   "format": 1,
   "name": "ains-application-template",
   "files": [
+    ".agents/skills/ains-dev/SKILL.md",
     ".env.example",
     ".github/workflows/ci.yml",
     ".gitignore",
+    "AGENTS.md",
     "README.md",
     "ains.config.json",
     "apps/server/src/main.ts",

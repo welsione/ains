@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { render as renderAmis } from 'amis';
+import { render as renderAmis, registerRenderer } from 'amis';
+import { bindAmisRegistrar } from './amis-registry.js';
 import { apiPageSchema, appUrl } from './api.js';
+
+bindAmisRegistrar((renderer) => {
+  registerRenderer({
+    type: renderer.type,
+    component: renderer.component as never,
+  });
+});
 
 type AmisSchema = Record<string, unknown>;
 
