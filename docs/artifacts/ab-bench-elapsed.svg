@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="464" viewBox="0 0 960 464" role="img" aria-labelledby="title desc">
+<title id="title">AINS 与普通工程的会话耗时对比</title>
+<desc id="desc">3 类任务各 3 轮的会话墙钟耗时；plain 中位 199 秒，AINS 中位 408 秒，两臂首次验收通过率均为 9/9。</desc>
+<rect x="0.5" y="0.5" width="959" height="463" rx="12" fill="#ffffff" stroke="#dfe5ee"/>
+<g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', Roboto, Arial, sans-serif">
+<text x="32" y="46" font-size="20" fill="#0f1b2d" font-weight="700">会话耗时对比（秒）</text>
+<text x="32" y="72" font-size="13" fill="#5b6b80">deepseek-v4.1-flash · 3 类任务 × 3 轮 · 每根柱为一次独立会话（派发 → worker_done 墙钟时间）</text>
+<rect x="838" y="36" width="12" height="12" rx="3" fill="#2f6fed"/>
+<text x="856" y="46" font-size="12" fill="#5b6b80">AINS</text>
+<rect x="902" y="36" width="12" height="12" rx="3" fill="#9aa7b8"/>
+<text x="920" y="46" font-size="12" fill="#5b6b80">plain</text>
+<line x1="64" y1="358" x2="928" y2="358" stroke="#e8edf4" stroke-width="1"/>
+<text x="54" y="362" font-size="11" fill="#5b6b80" text-anchor="end">0</text>
+<line x1="64" y1="286.62" x2="928" y2="286.62" stroke="#e8edf4" stroke-width="1"/>
+<text x="54" y="290.62" font-size="11" fill="#5b6b80" text-anchor="end">200</text>
+<line x1="64" y1="215.23" x2="928" y2="215.23" stroke="#e8edf4" stroke-width="1"/>
+<text x="54" y="219.23" font-size="11" fill="#5b6b80" text-anchor="end">400</text>
+<line x1="64" y1="143.85" x2="928" y2="143.85" stroke="#e8edf4" stroke-width="1"/>
+<text x="54" y="147.85" font-size="11" fill="#5b6b80" text-anchor="end">600</text>
+<text x="208" y="108" font-size="13" fill="#0f1b2d" font-weight="600" text-anchor="middle">T1 字段扩展</text>
+<rect x="79" y="299.46" width="30" height="58.54" rx="3" fill="#9aa7b8"/>
+<text x="94" y="293.46" font-size="11" fill="#5b6b80" font-weight="600" text-anchor="middle">164</text>
+<rect x="115" y="172.4" width="30" height="185.6" rx="3" fill="#2f6fed"/>
+<text x="130" y="166.4" font-size="11" fill="#2f6fed" font-weight="600" text-anchor="middle">520</text>
+<text x="112" y="378" font-size="12" fill="#5b6b80" text-anchor="middle">第 1 轮</text>
+<rect x="175" y="297.32" width="30" height="60.68" rx="3" fill="#9aa7b8"/>
+<text x="190" y="291.32" font-size="11" fill="#5b6b80" font-weight="600" text-anchor="middle">170</text>
+<rect x="211" y="212.38" width="30" height="145.62" rx="3" fill="#2f6fed"/>
+<text x="226" y="206.38" font-size="11" fill="#2f6fed" font-weight="600" text-anchor="middle">408</text>
+<text x="208" y="378" font-size="12" fill="#5b6b80" text-anchor="middle">第 2 轮</text>
+<rect x="271" y="298.75" width="30" height="59.25" rx="3" fill="#9aa7b8"/>
+<text x="286" y="292.75" font-size="11" fill="#5b6b80" font-weight="600" text-anchor="middle">166</text>
+<rect x="307" y="268.41" width="30" height="89.59" rx="3" fill="#2f6fed"/>
+<text x="322" y="262.41" font-size="11" fill="#2f6fed" font-weight="600" text-anchor="middle">251</text>
+<text x="304" y="378" font-size="12" fill="#5b6b80" text-anchor="middle">第 3 轮</text>
+<text x="496" y="108" font-size="13" fill="#0f1b2d" font-weight="600" text-anchor="middle">T2 建档限制</text>
+<line x1="352" y1="118" x2="352" y2="388" stroke="#e8edf4" stroke-width="1" stroke-dasharray="3 4"/>
+<rect x="367" y="255.21" width="30" height="102.79" rx="3" fill="#9aa7b8"/>
+<text x="382" y="249.21" font-size="11" fill="#5b6b80" font-weight="600" text-anchor="middle">288</text>
+<rect x="403" y="222.01" width="30" height="135.99" rx="3" fill="#2f6fed"/>
+<text x="418" y="216.01" font-size="11" fill="#2f6fed" font-weight="600" text-anchor="middle">381</text>
+<text x="400" y="378" font-size="12" fill="#5b6b80" text-anchor="middle">第 1 轮</text>
+<rect x="463" y="212.02" width="30" height="145.98" rx="3" fill="#9aa7b8"/>
+<text x="478" y="206.02" font-size="11" fill="#5b6b80" font-weight="600" text-anchor="middle">409</text>
+<rect x="499" y="224.87" width="30" height="133.13" rx="3" fill="#2f6fed"/>
+<text x="514" y="218.87" font-size="11" fill="#2f6fed" font-weight="600" text-anchor="middle">373</text>
+<text x="496" y="378" font-size="12" fill="#5b6b80" text-anchor="middle">第 2 轮</text>
+<rect x="559" y="309.46" width="30" height="48.54" rx="3" fill="#9aa7b8"/>
+<text x="574" y="303.46" font-size="11" fill="#5b6b80" font-weight="600" text-anchor="middle">136</text>
+<rect x="595" y="273.41" width="30" height="84.59" rx="3" fill="#2f6fed"/>
+<text x="610" y="267.41" font-size="11" fill="#2f6fed" font-weight="600" text-anchor="middle">237</text>
+<text x="592" y="378" font-size="12" fill="#5b6b80" text-anchor="middle">第 3 轮</text>
+<text x="784" y="108" font-size="13" fill="#0f1b2d" font-weight="600" text-anchor="middle">T3 同名删除 + 联系人</text>
+<line x1="640" y1="118" x2="640" y2="388" stroke="#e8edf4" stroke-width="1" stroke-dasharray="3 4"/>
+<rect x="655" y="286.97" width="30" height="71.03" rx="3" fill="#9aa7b8"/>
+<text x="670" y="280.97" font-size="11" fill="#5b6b80" font-weight="600" text-anchor="middle">199</text>
+<rect x="691" y="169.19" width="30" height="188.81" rx="3" fill="#2f6fed"/>
+<text x="706" y="163.19" font-size="11" fill="#2f6fed" font-weight="600" text-anchor="middle">529</text>
+<text x="688" y="378" font-size="12" fill="#5b6b80" text-anchor="middle">第 1 轮</text>
+<rect x="751" y="240.93" width="30" height="117.07" rx="3" fill="#9aa7b8"/>
+<text x="766" y="234.93" font-size="11" fill="#5b6b80" font-weight="600" text-anchor="middle">328</text>
+<rect x="787" y="142.42" width="30" height="215.58" rx="3" fill="#2f6fed"/>
+<text x="802" y="136.42" font-size="11" fill="#2f6fed" font-weight="600" text-anchor="middle">604</text>
+<text x="784" y="378" font-size="12" fill="#5b6b80" text-anchor="middle">第 2 轮</text>
+<rect x="847" y="263.77" width="30" height="94.23" rx="3" fill="#9aa7b8"/>
+<text x="862" y="257.77" font-size="11" fill="#5b6b80" font-weight="600" text-anchor="middle">264</text>
+<rect x="883" y="170.62" width="30" height="187.38" rx="3" fill="#2f6fed"/>
+<text x="898" y="164.62" font-size="11" fill="#2f6fed" font-weight="600" text-anchor="middle">525</text>
+<text x="880" y="378" font-size="12" fill="#5b6b80" text-anchor="middle">第 3 轮</text>
+<text x="32" y="412" font-size="13" fill="#0f1b2d" font-weight="600">中位耗时：plain 199s · AINS 408s　｜　首次验收通过：plain 9/9 · AINS 9/9　｜　检查项：plain 153/153 · AINS 153/153</text>
+<text x="32" y="436" font-size="12" fill="#5b6b80">两臂功能验收全部通过，AINS 未体现速度优势：会话内含契约生成/校验与内置 API/UI 验收等额外步骤。每臂 n=9，合成数据与临时 SQLite，Chromium 单浏览器。</text>
+</g>
+</svg>
