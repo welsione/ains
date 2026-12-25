@@ -80,6 +80,7 @@ export interface RootApp {
   sessions: WorkerSessionService;
   policies: PlatformRuntimePolicies;
   management: PlatformPolicyManagementService;
+  environment: string;
 }
 
 function moduleEntry(modules: readonly RegistryModuleEntry[], id: string): Record<string, unknown> {
@@ -372,5 +373,6 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     sessions,
     policies,
     management,
+    environment,
   };
 }

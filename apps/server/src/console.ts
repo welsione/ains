@@ -14,12 +14,17 @@ import type {
 } from '../../../foundation/console/contracts/adapters.js';
 import {
   ConsoleCommandService,
+  normalizeDeploymentTimeoutMs,
 } from '../../../modules/orchestration/backend/public.js';
 import type {
   AttemptMetrics, ConsoleQueries, Metrics, MetricsQuery, MetricsResult, QueueMetrics,
   Snapshot, TaskQuery, WorkflowMetrics,
 } from '../../../foundation/console/contracts/snapshot.js';
-import { openDatabaseConnection, type DatabaseConnection } from '../../../foundation/runtime/server/database.js';
+import {
+  normalizeBusyTimeoutMs,
+  openDatabaseConnection,
+  type DatabaseConnection,
+} from '../../../foundation/runtime/server/database.js';
 import { buildServiceNodes, createHeartbeatStore } from '../../../modules/governance/backend/public.js';
 import {
   buildWorkflowManagement, createTaskStatsProvider, emptyMetricGroup, readActivity, readMetricFacts,
@@ -414,6 +419,77 @@ function moduleCliPath(rootDir: string): string {
   return found;
 }
 
+function extractBalancedJsonObject(
+  text: string,
+  start: number,
+): { raw: string; end: number } | undefined {
+  if (text[start] !== '{') return undefined;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === '\\') {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+    } else if (char === '{') {
+      depth += 1;
+    } else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return { raw: text.slice(start, index + 1), end: index };
+      if (depth < 0) return undefined;
+    }
+  }
+  return undefined;
+}
+
+function isModulePlanOutput(value: unknown): value is { moduleId: string; files: string[] } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.moduleId === 'string' &&
+    record.moduleId.trim().length > 0 &&
+    Array.isArray(record.files) &&
+    record.files.every((item) => typeof item === 'string')
+  );
+}
+
+function parseModulePlanOutput(stdout: string): { moduleId: string; files: string[] } {
+  const trimmed = stdout.trim();
+  if (!trimmed) throw new Error('module plan output is empty');
+  let matched: { moduleId: string; files: string[] } | undefined;
+  let cursor = 0;
+  while (cursor < trimmed.length) {
+    const start = trimmed.indexOf('{', cursor);
+    if (start === -1) break;
+    const candidate = extractBalancedJsonObject(trimmed, start);
+    if (!candidate) {
+      cursor = start + 1;
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(candidate.raw);
+    } catch {
+      cursor = start + 1;
+      continue;
+    }
+    if (isModulePlanOutput(parsed)) matched = parsed;
+    cursor = candidate.end + 1;
+  }
+  if (matched) return matched;
+  throw new Error('module plan output does not contain a valid module plan');
+}
+
 function devToolsFor(root: RootApp): ConsoleDevTools {
   const rootDir = root.assets.rootDir;
   const plan = (moduleId: string): string[] => {
@@ -424,11 +500,8 @@ function devToolsFor(root: RootApp): ConsoleDevTools {
       timeout: 30_000,
     });
     if (result.status !== 0) throw new Error('module plan failed');
-    const line = result.stdout.trim().split('\n').filter(Boolean).at(-1) ?? '';
-    const parsed = JSON.parse(line) as { files?: unknown };
-    return Array.isArray(parsed.files)
-      ? parsed.files.filter((item): item is string => typeof item === 'string')
-      : [];
+    const parsed = parseModulePlanOutput(result.stdout);
+    return parsed.files;
   };
   return {
     enabled: true,
@@ -456,6 +529,7 @@ function devToolsFor(root: RootApp): ConsoleDevTools {
 
 export interface ConsoleOptions extends Omit<ConsoleServerOptions, 'onClose' | 'storage'> {
   dbTimeoutMs?: number;
+  deploymentTimeoutMs?: number;
 }
 
 export function startConsole(
@@ -467,12 +541,13 @@ export function startConsole(
   const cursorSecret = randomBytes(32);
   const clock = options.now ?? (() => new Date());
   let readOnly: DatabaseConnection | undefined;
+  const readOnlyTimeoutMs = normalizeBusyTimeoutMs(options.dbTimeoutMs, 250);
   const getDb = (): DatabaseConnection => {
     if (root.dbPath === ':memory:') return root.db;
     if (!readOnly) {
       readOnly = openDatabaseConnection(root.dbPath, {
         readOnly: true,
-        timeoutMs: options.dbTimeoutMs ?? 250,
+        timeoutMs: readOnlyTimeoutMs,
       });
     }
     return readOnly;
@@ -486,18 +561,20 @@ export function startConsole(
     }
     readOnly = undefined;
   };
-  const { dbTimeoutMs: _dbTimeoutMs, ...serverOptions } = options;
+  const { dbTimeoutMs: _dbTimeoutMs, deploymentTimeoutMs, ...serverOptions } = options;
+  const environment = options.environment ?? env.AINS_ENVIRONMENT ?? root.environment ?? 'local';
   const commands =
     options.commands ??
     new ConsoleCommandService({
       db: root.db,
-      environment: env.AINS_ENVIRONMENT ?? 'local',
+      environment,
       now: clock,
       scope,
       policies: root.policies,
       management: root.management,
       runtime: root.runtime,
       deploymentAdapters: options.deployments,
+      deploymentTimeoutMs: normalizeDeploymentTimeoutMs(deploymentTimeoutMs),
     });
   const engineeringChecks = options.engineeringChecks ?? (() => engineeringChecksFor(root));
   const devTools =
@@ -523,6 +600,8 @@ export function startConsole(
   };
   return listenConsole(root.assets.rootDir, env, queries, {
     ...serverOptions,
+    environment: options.environment,
+    rootEnvironment: [root.environment, options.rootEnvironment],
     scope,
     commands,
     engineeringChecks,

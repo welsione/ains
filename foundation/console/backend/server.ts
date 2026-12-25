@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Fastify from 'fastify';
+import { HttpError } from '../../runtime/core/errors.js';
 import type { ConsoleQueries, MetricsQuery, TaskQuery } from '../contracts/snapshot.js';
 import { createCollector, type CollectorOptions } from './collector.js';
 import { collectObservations } from './adapters.js';
@@ -28,6 +29,21 @@ import type {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isProductionEnvironment(env: NodeJS.ProcessEnv, ...environments: unknown[]): boolean {
+  const names: unknown[] = [env.NODE_ENV, env.AINS_ENVIRONMENT];
+  const push = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) push(item);
+    } else {
+      names.push(value);
+    }
+  };
+  for (const value of environments) push(value);
+  return names.some(
+    (value) => typeof value === 'string' && value.trim().toLowerCase() === 'production',
+  );
 }
 
 export interface ConsoleDevTools {
@@ -69,6 +85,8 @@ export interface ConsoleServerOptions extends CollectorOptions {
   deployments?: DeploymentAdapter[];
   engineeringChecks?: () => EngineeringCheckResult[] | Promise<EngineeringCheckResult[]>;
   devTools?: ConsoleDevTools;
+  environment?: string;
+  rootEnvironment?: unknown;
 }
 
 interface DevPreviewState {
@@ -150,7 +168,7 @@ export async function listenConsole(
     options.devTools?.enabled === true &&
     options.devTools.sourceWrite === true &&
     env.AINS_CONSOLE_SOURCE_WRITE === 'true' &&
-    env.NODE_ENV !== 'production';
+    !isProductionEnvironment(env, options.rootEnvironment, options.environment);
   const devPreviews = new Map<string, DevPreviewState>();
   const host = '127.0.0.1';
   const authority = host + ':' + port;
@@ -260,6 +278,15 @@ export async function listenConsole(
       api.get('/session', async (request) => {
         const principal = (request as unknown as { consolePrincipal: ConsolePrincipal }).consolePrincipal;
         const actions = mode === 'management' && options.commands ? options.commands.actions() : [];
+        const canManage =
+          mode === 'management' &&
+          (actions.some((action) => principal.permissions.includes(action.permission)) ||
+            principal.permissions.includes('dev.command'));
+        const canViewManagement =
+          mode === 'management' &&
+          (canManage ||
+            principal.permissions.includes('command.read') ||
+            principal.permissions.includes('audit.read'));
         const session: ConsoleSessionView = {
           mode,
           scope,
@@ -269,10 +296,8 @@ export async function listenConsole(
             permissions: principal.permissions,
             scope: principal.scope,
           },
-          canManage:
-            mode === 'management' &&
-            (actions.some((action) => principal.permissions.includes(action.permission)) ||
-              principal.permissions.includes('dev.command')),
+          canManage,
+          canViewManagement,
           actions,
         };
         return session;
@@ -302,13 +327,10 @@ export async function listenConsole(
       if (mode === 'management' && options.commands) {
         const commands = options.commands;
         const fail = (reply: any, error: unknown) => {
-          const status = (error as { status?: number }).status;
-          const code = (error as { code?: string }).code;
-          const details = (error as { details?: unknown }).details;
-          if (typeof status === 'number' && typeof code === 'string') {
-            return reply.code(status).send({
-              code,
-              ...(details !== undefined ? { details } : {}),
+          if (error instanceof HttpError) {
+            return reply.code(error.status).send({
+              code: error.code,
+              ...(error.details !== undefined ? { details: error.details } : {}),
             });
           }
           return reply.code(503).send({ code: 'UNAVAILABLE' });

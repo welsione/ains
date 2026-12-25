@@ -257,9 +257,12 @@ export function ensureOrchestrationSchema(db: DatabaseConnection): void {
       target_type TEXT NOT NULL,
       target_id TEXT NOT NULL,
       params_json TEXT NOT NULL,
+      blockers_json TEXT,
       base_revision INTEGER NOT NULL,
       expires_at TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      consumed_at TEXT,
+      consumed_command_id TEXT
     );
 
     CREATE TABLE IF NOT EXISTS console_commands (
@@ -323,5 +326,41 @@ export function ensureOrchestrationSchema(db: DatabaseConnection): void {
   db.exec(`
     UPDATE events SET occurred_at = created_at WHERE occurred_at = '';
     UPDATE events SET event_id = 'legacy-' || id WHERE event_id = '';
+  `);
+
+  // Console command previews: preserve existing databases and historical duplicate
+  // command rows. Mark already-consumed previews from the earliest command row and
+  // use consumed_at as an atomic one-time claim instead of rebuilding the table.
+  ensureColumn(db, 'change_previews', 'blockers_json', 'TEXT');
+  ensureColumn(db, 'change_previews', 'consumed_at', 'TEXT');
+  ensureColumn(db, 'change_previews', 'consumed_command_id', 'TEXT');
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_console_commands_preview
+      ON console_commands (preview_id);
+    UPDATE change_previews
+    SET consumed_at = (
+          SELECT MIN(c.created_at) FROM console_commands c
+          WHERE c.preview_id = change_previews.preview_id
+            AND c.environment = change_previews.environment
+            AND c.tenant_id = change_previews.tenant_id
+            AND c.app_id = change_previews.app_id
+        ),
+        consumed_command_id = (
+          SELECT c.command_id FROM console_commands c
+          WHERE c.preview_id = change_previews.preview_id
+            AND c.environment = change_previews.environment
+            AND c.tenant_id = change_previews.tenant_id
+            AND c.app_id = change_previews.app_id
+          ORDER BY c.created_at ASC, c.command_id ASC
+          LIMIT 1
+        )
+    WHERE consumed_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM console_commands c
+        WHERE c.preview_id = change_previews.preview_id
+          AND c.environment = change_previews.environment
+          AND c.tenant_id = change_previews.tenant_id
+          AND c.app_id = change_previews.app_id
+      );
   `);
 }

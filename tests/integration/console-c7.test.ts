@@ -9,6 +9,9 @@ import { createServer } from 'node:net';
 import { buildRootApp } from '../../apps/server/src/app.js';
 import { startConsole } from '../../apps/server/src/console.js';
 import { modules } from '../../.ains/generated/registry/server.js';
+import { openDatabaseConnection } from '../../foundation/runtime/server/database.js';
+import { sha256Hex } from '../../foundation/runtime/contracts/digest.js';
+import { stableJson } from '../../foundation/runtime/core/stable-json.js';
 
 const T0 = '2026-12-24T00:00:00.000Z';
 const scope = { tenantId: 'demo-tenant', appId: 'demo-app' };
@@ -179,6 +182,7 @@ test('C7 管理模式默认拒绝未配置身份或命令服务，viewer 令牌�
   assert.equal(session.status, 200);
   assert.equal(session.body.mode, 'management');
   assert.equal(session.body.canManage, false);
+  assert.equal(session.body.canViewManagement, false);
   assert.deepEqual(session.body.principal.roles, ['observer']);
   assert.equal((await h.call('/snapshot', { token: h.tokens.viewer })).status, 200);
   const viewerPreview = await h.call('/commands/preview', {
@@ -188,6 +192,8 @@ test('C7 管理模式默认拒绝未配置身份或命令服务，viewer 令牌�
   });
   assert.equal(viewerPreview.status, 403);
   assert.equal(viewerPreview.body.code, 'FORBIDDEN');
+  assert.equal((await h.call('/commands', { token: h.tokens.viewer })).status, 403);
+  assert.equal((await h.call('/audit', { token: h.tokens.viewer })).status, 403);
 
   // Management routes are not mounted in readonly mode at all.
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ains-console-c7-ro-'));
@@ -215,6 +221,13 @@ test('C7 管理模式默认拒绝未配置身份或命令服务，viewer 令牌�
     body: JSON.stringify({ action: 'capability.pause', targetType: 'capability', targetId: 'agent.analyze@1' }),
   });
   assert.equal(response.status, 404);
+  const readonlySession = await fetch(readonly.address + 'api/v1/session', {
+    headers: { authorization: 'Bearer ' + h.tokens.viewer },
+  });
+  assert.equal(readonlySession.status, 200);
+  const readonlyBody = await readonlySession.json();
+  assert.equal(readonlyBody.canManage, false);
+  assert.equal(readonlyBody.canViewManagement, false);
   await root.app.close();
 });
 
@@ -230,6 +243,7 @@ test('C7 身份、角色权限、作用域与伪造凭据', async (t) => {
 
   const operator = await h.call('/session', { token: h.tokens.operator });
   assert.equal(operator.body.canManage, true);
+  assert.equal(operator.body.canViewManagement, true);
   assert.deepEqual(operator.body.principal.roles, ['operator']);
   assert.ok(operator.body.principal.permissions.includes('policy.pause'));
   assert.ok(!operator.body.principal.permissions.includes('audit.read'));
@@ -252,6 +266,10 @@ test('C7 身份、角色权限、作用域与伪造凭据', async (t) => {
   const auditorAudit = await h.call('/audit', { token: h.tokens.auditor });
   assert.equal(auditorAudit.status, 200);
   assert.ok(Array.isArray(auditorAudit.body.items));
+  const auditorSession = await h.call('/session', { token: h.tokens.auditor });
+  assert.equal(auditorSession.body.canManage, false);
+  assert.equal(auditorSession.body.canViewManagement, true);
+  assert.equal((await h.call('/commands', { token: h.tokens.auditor })).status, 200);
 });
 
 test('C7 预览、确认、审计、命令账本、幂等与冲突', async (t) => {
@@ -472,4 +490,232 @@ test('C7 命令账本在控制台重启后保留且不会重复执行', async (t
   assert.equal(repeat.status, 200);
   assert.equal(repeat.body.duplicate, true);
   assert.equal(repeat.body.commandId, commandId);
+});
+
+test('S01 策略预览原子单次消费且并发换键不重放', async (t) => {
+  const h = await setup(t);
+  const preview = await h.call('/commands/preview', {
+    method: 'POST',
+    body: {
+      action: 'capability.pause',
+      targetType: 'capability',
+      targetId: 'agent.analyze@1',
+      reason: 'concurrent policy preview',
+    },
+  });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(preview.body.allowed, true);
+  const results = await Promise.all([
+    h.call('/commands', {
+      method: 'POST',
+      body: { previewId: preview.body.previewId, idempotencyKey: 's01-policy-a' },
+    }),
+    h.call('/commands', {
+      method: 'POST',
+      body: { previewId: preview.body.previewId, idempotencyKey: 's01-policy-b' },
+    }),
+  ]);
+  assert.deepEqual(results.map((item) => item.status).sort(), [200, 409]);
+  assert.equal(results.find((item) => item.status === 409)?.body.code, 'PREVIEW_STALE');
+  const commands = await h.call('/commands?limit=200');
+  const matched = (commands.body.items as Array<{ previewId: string; commandId: string }>).filter(
+    (item) => item.previewId === preview.body.previewId,
+  );
+  assert.equal(matched.length, 1);
+  assert.equal(matched[0].commandId, results.find((item) => item.status === 200)?.body.commandId);
+  const capability = h.root.management
+    .listCapabilities(scope)
+    .find((item) => item.ref === 'agent.analyze@1');
+  assert.equal(capability?.paused, true);
+  const audit = await h.call('/audit?limit=200&type=policy.changed', {
+    token: h.tokens.auditor,
+  });
+  assert.equal(
+    (audit.body.items as Array<{ targetId: string }>).filter(
+      (item) => item.targetId === 'agent.analyze@1',
+    ).length,
+    1,
+  );
+});
+
+test('S01 process.cancel 预览原子单次消费且同键重试返回原命令', async (t) => {
+  const h = await setup(t);
+  const process = h.root.runtime.startProcess({
+    workflowId: 'scrape-analyze-persist',
+    version: 2,
+    businessKey: 'S01-CANCEL-SINGLE',
+    context: { ...scope, userId: 'seed' },
+    input: { orderId: 'S01-CANCEL-SINGLE', sourceUrl: 'https://example.com/orders/cancel' },
+  }).process;
+  const preview = await h.call('/commands/preview', {
+    method: 'POST',
+    body: { action: 'process.cancel', targetType: 'process', targetId: process.id },
+  });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(preview.body.allowed, true);
+  assert.match(preview.body.targetLabel, /S01-CANCEL-SINGLE/);
+  assert.ok(!preview.body.targetLabel.includes(process.id));
+  const first = await h.call('/commands', {
+    method: 'POST',
+    body: { previewId: preview.body.previewId, idempotencyKey: 's01-cancel-1' },
+  });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.status, 'SUCCEEDED');
+  assert.match(first.body.targetLabel, /S01-CANCEL-SINGLE/);
+  assert.ok(!first.body.targetLabel.includes(process.id));
+  const retry = await h.call('/commands', {
+    method: 'POST',
+    body: { previewId: preview.body.previewId, idempotencyKey: 's01-cancel-1' },
+  });
+  assert.equal(retry.status, 200, JSON.stringify(retry.body));
+  assert.equal(retry.body.duplicate, true);
+  assert.equal(retry.body.commandId, first.body.commandId);
+  const reused = await h.call('/commands', {
+    method: 'POST',
+    body: { previewId: preview.body.previewId, idempotencyKey: 's01-cancel-2' },
+  });
+  assert.equal(reused.status, 409, JSON.stringify(reused.body));
+  assert.equal(reused.body.code, 'PREVIEW_STALE');
+  const commands = await h.call('/commands?limit=200');
+  const cancelledCommand = commands.body.items.find((item: { previewId: string }) => item.previewId === preview.body.previewId);
+  assert.ok(cancelledCommand);
+  assert.match(cancelledCommand.targetLabel, /S01-CANCEL-SINGLE/);
+  assert.ok(!cancelledCommand.targetLabel.includes(process.id));
+  const audit = await h.call('/audit?limit=200&type=process.cancelled', { token: h.tokens.auditor });
+  const cancelledAudit = audit.body.items.find((item: { targetId: string }) => item.targetId === process.id);
+  assert.ok(cancelledAudit);
+  assert.match(cancelledAudit.targetLabel, /S01-CANCEL-SINGLE/);
+  assert.ok(!cancelledAudit.targetLabel.includes(process.id));
+
+  const second = h.root.runtime.startProcess({
+    workflowId: 'scrape-analyze-persist',
+    version: 2,
+    businessKey: 'S01-CANCEL-CONCURRENT',
+    context: { ...scope, userId: 'seed' },
+    input: { orderId: 'S01-CANCEL-CONCURRENT', sourceUrl: 'https://example.com/orders/cancel' },
+  }).process;
+  const concurrentPreview = await h.call('/commands/preview', {
+    method: 'POST',
+    body: { action: 'process.cancel', targetType: 'process', targetId: second.id },
+  });
+  assert.equal(concurrentPreview.status, 200);
+  const results = await Promise.all([
+    h.call('/commands', { method: 'POST', body: { previewId: concurrentPreview.body.previewId, idempotencyKey: 's01-concurrent-a' } }),
+    h.call('/commands', { method: 'POST', body: { previewId: concurrentPreview.body.previewId, idempotencyKey: 's01-concurrent-b' } }),
+  ]);
+  assert.deepEqual(results.map((item) => item.status).sort(), [200, 409]);
+  assert.equal(results.find((item) => item.status === 409)?.body.code, 'PREVIEW_STALE');
+  const concurrentCommands = await h.call('/commands?limit=200');
+  assert.equal(
+    concurrentCommands.body.items.filter((item: { previewId: string }) => item.previewId === concurrentPreview.body.previewId).length,
+    1,
+  );
+});
+
+test('S01 既有数据库升级保留历史重复命令并阻止旧预览跨键重放', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ains-console-c7-legacy-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = openDatabaseConnection(path.join(dir, 'app.sqlite'));
+  db.exec(`
+    CREATE TABLE change_previews (
+      preview_id TEXT PRIMARY KEY,
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      params_json TEXT NOT NULL,
+      base_revision INTEGER NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE console_commands (
+      command_id TEXT PRIMARY KEY,
+      environment TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      app_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL,
+      request_digest TEXT NOT NULL,
+      preview_id TEXT NOT NULL,
+      expected_revision INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      reason TEXT,
+      result_json TEXT,
+      error_code TEXT,
+      audit_event_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (environment, tenant_id, app_id, actor, idempotency_key)
+    );
+  `);
+  const previewId = 'legacy-preview-1';
+  const createdAt = T0;
+  const digest = (key: string) => sha256Hex(stableJson({ previewId, idempotencyKey: key, reason: null }));
+  db.prepare(
+    `INSERT INTO change_previews
+      (preview_id, environment, tenant_id, app_id, actor, action, target_type,
+       target_id, params_json, base_revision, expires_at, created_at)
+     VALUES (?, 'local', ?, ?, 'ops-1', 'pause', 'capability', 'agent.analyze@1',
+             '{"params":{},"reason":null}', 0, '2026-12-24T01:00:00.000Z', ?)`,
+  ).run(previewId, scope.tenantId, scope.appId, createdAt);
+  const insertCommand = db.prepare(
+    `INSERT INTO console_commands
+      (command_id, environment, tenant_id, app_id, action, target_type, target_id, actor,
+       idempotency_key, request_digest, preview_id, expected_revision, status, reason,
+       result_json, error_code, audit_event_id, created_at, updated_at)
+     VALUES (?, 'local', ?, ?, 'capability.pause', 'capability', 'agent.analyze@1', 'ops-1',
+             ?, ?, ?, 0, 'SUCCEEDED', NULL, '{"revision":1}', NULL, ?, ?, ?)`,
+  );
+  insertCommand.run(
+    'legacy-cmd-1', scope.tenantId, scope.appId, 'legacy-key-1', digest('legacy-key-1'), previewId,
+    'evt-legacy-1', '2026-12-24T00:00:01.000Z', '2026-12-24T00:00:01.000Z',
+  );
+  insertCommand.run(
+    'legacy-cmd-2', scope.tenantId, scope.appId, 'legacy-key-2', digest('legacy-key-2'), previewId,
+    'evt-legacy-2', '2026-12-24T00:00:02.000Z', '2026-12-24T00:00:02.000Z',
+  );
+  db.close();
+
+  const h = await setup(t, { fileDb: true, tmpDir: dir });
+  const columns = (h.root.db.prepare('PRAGMA table_info(change_previews)').all() as Array<{ name: string }>)
+    .map((item) => item.name);
+  assert.ok(columns.includes('blockers_json'));
+  assert.ok(columns.includes('consumed_at'));
+  assert.ok(columns.includes('consumed_command_id'));
+  const rows = h.root.db.prepare('SELECT command_id FROM console_commands ORDER BY command_id').all() as Array<{ command_id: string }>;
+  assert.deepEqual(rows.map((row) => row.command_id), ['legacy-cmd-1', 'legacy-cmd-2']);
+  const consumed = h.root.db.prepare(
+    'SELECT consumed_at, consumed_command_id FROM change_previews WHERE preview_id = ?',
+  ).get(previewId) as { consumed_at: string; consumed_command_id: string };
+  assert.equal(consumed.consumed_at, '2026-12-24T00:00:01.000Z');
+  assert.equal(consumed.consumed_command_id, 'legacy-cmd-1');
+
+  const retry = await h.call('/commands', {
+    method: 'POST',
+    body: { previewId, idempotencyKey: 'legacy-key-1' },
+  });
+  assert.equal(retry.status, 200, JSON.stringify(retry.body));
+  assert.equal(retry.body.duplicate, true);
+  assert.equal(retry.body.commandId, 'legacy-cmd-1');
+  const retrySecond = await h.call('/commands', {
+    method: 'POST',
+    body: { previewId, idempotencyKey: 'legacy-key-2' },
+  });
+  assert.equal(retrySecond.status, 200, JSON.stringify(retrySecond.body));
+  assert.equal(retrySecond.body.duplicate, true);
+  assert.equal(retrySecond.body.commandId, 'legacy-cmd-2');
+  const replay = await h.call('/commands', {
+    method: 'POST',
+    body: { previewId, idempotencyKey: 'legacy-key-new' },
+  });
+  assert.equal(replay.status, 409, JSON.stringify(replay.body));
+  assert.equal(replay.body.code, 'PREVIEW_STALE');
+  const count = h.root.db.prepare('SELECT COUNT(*) AS n FROM console_commands').get() as { n: number };
+  assert.equal(count.n, 2);
 });

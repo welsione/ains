@@ -73,6 +73,7 @@ export interface ConsoleSessionView {
     scope: ConsoleScope;
   };
   canManage: boolean;
+  canViewManagement?: boolean;
   actions?: ConsoleActionDescriptor[];
 }
 
@@ -102,6 +103,7 @@ export interface CommandPreviewResult {
   action: string;
   targetType: string;
   targetId: string;
+  targetLabel?: string;
   revision: number;
   expiresAt: string;
   allowed: boolean;
@@ -129,6 +131,7 @@ export interface CommandResult {
   action: string;
   targetType: string;
   targetId: string;
+  targetLabel?: string;
   revision: number | null;
   result: unknown;
   errorCode: string | null;
@@ -146,6 +149,7 @@ export interface CommandView {
   action: string;
   targetType: string;
   targetId: string;
+  targetLabel?: string;
   status: CommandStatus;
   idempotencyKey: string;
   actor: string;
@@ -167,6 +171,7 @@ export interface ConsoleAuditEvent {
   actor: string;
   targetType: string | null;
   targetId: string | null;
+  targetLabel?: string;
   reason: string | null;
   before: unknown;
   after: unknown;

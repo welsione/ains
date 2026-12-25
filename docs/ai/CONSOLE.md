@@ -132,8 +132,8 @@ C6.1～C6.5 已连续完成并保留 C0～C5 的只读边界。最终集成测�
 - 契约：`foundation/console/contracts/commands.ts`（角色、权限、会话、动作描述、预览/提交/结果/账本/审计类型）、`foundation/console/contracts/adapters.ts`（部署/观测/工程检查/开发命令协议）。
 - 后端：`foundation/console/backend/identity.ts`（可信身份文件严格校验、Bearer 常量时间比较、作用域绑定）、`foundation/console/backend/adapters.ts`（观测源并发采集、超时/过期/体积/结构校验与局部降级）、`foundation/console/backend/server.ts`（管理模式启动门禁、`/session`、观测/部署/检查路由、命令预览/提交/查询、审计查询、开发命令预览/提交）。
 - 领域：`modules/orchestration/backend/console-commands.ts`（`ConsoleCommandService`：策略/实例/流程/部署动作的预览、确认、幂等、命令账本与审计；复用 V1.2 的 `change_previews`、`console_commands`、`console_command_transitions` 与治理/编排处理器）、`modules/orchestration/backend/public.ts`。
-- 宿主与前端：`apps/server/src/console.ts`（管理命令服务、默认工程检查、受控开发工具）、`foundation/console/frontend/console.js`（仅当 `/session` 返回 `canManage` 时显示“管理操作”页，支持动作/目标/原因、影响预览、确认、结果、最近命令与审计；只读 viewer 看不到入口）、`foundation/development/generators/module-cli.mjs`（新增只读 `plan`）。
-- 验收：`tests/integration/console-c7.test.ts`、`tests/integration/console-c8.test.ts`、`tests/e2e/console-management-check.mjs`、`package.json`（`test:console:ui` 追加管理浏览器验收）。
+- 宿主与前端：`apps/server/src/console.ts`（管理命令服务、默认工程检查、受控开发工具）、`foundation/console/frontend/console.js`（按 `/session` 的 `canManage` 与 `canViewManagement` 显示管理/只读审计入口，支持动作/目标/原因、影响预览、确认、结果、最近命令与审计；只读 viewer 看不到入口，auditor 仅进入只读审计页）、`foundation/development/generators/module-cli.mjs`（新增只读 `plan`）。
+- 验收：`tests/integration/console-c7.test.ts`、`tests/integration/console-c8.test.ts`、`tests/integration/console-s02.test.ts`、`tests/e2e/console-management-check.mjs`、`package.json`（`test:console:ui` 追加管理浏览器验收）。
 
 **管理模式配置**
 
@@ -149,37 +149,90 @@ AINS_CONSOLE_IDENTITIES_FILE=/absolute/path/identities.json
 **C7 受控管理语义**
 
 - 动作：`capability.pause`、`capability.resume`、`capability.deprecate`、`capability.retire`、`instance.drain`、`instance.undrain`、`process.cancel`；宿主注入部署适配器时追加 `deployment.restart`、`deployment.scale`、`deployment.rollout`。
-- 预览无副作用；绑定操作人、作用域、动作、目标、参数、基础策略修订号与 5 分钟有效期。提交在同一事务中重查权限/预览/修订号，复用治理/编排公开处理器写入领域状态、命令账本与审计；审计写入失败整体回滚。
-- 同一操作人、同一幂等键、相同请求摘要返回原回执（`duplicate=true`）且不重复写审计/领域状态；请求摘要不同返回 `409 IDEMPOTENCY_CONFLICT`；已被消费或修订号变化的预览返回 `409 PREVIEW_STALE`；无权限返回 `403`，跨作用域或不存在统一 `404`。
-- 外部部署动作在执行前已持久化 `RUNNING` 命令；超时、抛错或返回未知结果记为 `PENDING_RECONCILIATION`（不伪造失败），同幂等键重试只返回原命令，不自动重复外部执行。
-- 命令账本记录 `ACCEPTED → RUNNING → SUCCEEDED|FAILED|PENDING_RECONCILIATION` 转换；审计查询按作用域、目标、类型和操作人过滤，只返回脱敏前后摘要。管理页面的确认操作要求先预览，确认失败可重试但不会盲目重放外部动作。
+- 预览无副作用；绑定操作人、作用域、动作、目标、参数、基础策略修订号与 5 分钟有效期，阻塞项持久化在 `change_previews.blockers_json`。提交在同一事务中重查权限/预览/修订号并复核原始与新增阻塞项，受阻时返回 `409 PREVIEW_BLOCKED`（`details.blockers`），不消费预览、不写命令账本、不执行副作用；复用治理/编排公开处理器写入领域状态、命令账本与审计，预审计写入失败整体回滚。
+- 同一操作人、同一幂等键、相同请求摘要返回原回执（`duplicate=true`）且不重复写审计/领域状态；请求摘要不同返回 `409 IDEMPOTENCY_CONFLICT`；已被消费、过期或修订号变化的预览返回 `409 PREVIEW_STALE`。预览在首次成功提交时以 `consumed_at`/`consumed_command_id` 原子单次消费，部署、`process.cancel` 与策略动作的并发/换键重放均只允许一个成功，旧库迁移保留历史命令并阻止旧预览跨键重放；无权限返回 `403`，跨作用域或不存在统一 `404`。
+- 外部部署动作在执行前已持久化 `RUNNING` 命令并写入 `deployment.command.started` 预审计；预审计不可写时回滚且不调用适配器。超时、抛错或返回未知结果记为 `PENDING_RECONCILIATION`（不伪造失败），结果只保留稳定错误码与脱敏摘要、不保存原始异常文本；若执行后结果审计、账本更新或转换写入失败，账本转 `PENDING_RECONCILIATION` 并记录 `AUDIT_WRITE_FAILED` 或 `LEDGER_WRITE_FAILED` 及完整 `recovery` 元数据（`commandId`、`previewId`、`adapterId`、`action`、`targetType`、`targetId`、`params`），尽力补写转换与 `command.outcome_unknown` 兜底审计；账本 UPDATE 自身失败则返回脱敏 503 并保留 `RUNNING` 供后续扫描恢复。超过部署超时（默认 5000ms，非法值归一化回默认）加 1 秒的陈旧 `RUNNING` 部署命令在启动、读取和同键重试时无需原幂等键自动恢复为待核对，恢复异常隔离并只记录脱敏警告。同幂等键重试只返回原命令，不自动重复外部执行。
+- 命令账本记录 `ACCEPTED → RUNNING → SUCCEEDED|FAILED|PENDING_RECONCILIATION` 转换；审计查询按作用域、目标、类型和操作人过滤，只返回脱敏前后摘要；预览、命令与审计可选返回业务可读的 `targetLabel`（缺失时不猜测），前端主视图不回显流程 UUID。`/session` 返回 `canManage` 与 `canViewManagement`，前端据此控制写表单与只读审计入口，后端仍独立校验角色权限与作用域。管理页面的确认操作要求先预览，确认失败可重试但不会盲目重放外部动作。
 
 **C8 适配器与开发工具**
 
 - 观测源由宿主通过 `ConsoleOptions.observations` 注入；`GET /api/v1/observations` 并发采集，隐藏非当前作用域源，单源超时/异常/结构非法/超过 64KB 只影响该源，状态为 `OK|STALE|TIMEOUT|UNAVAILABLE|INVALID`，不返回底层异常原文。
 - 部署适配器通过 `ConsoleOptions.deployments` 注入；动作白名单固定为 `restart|scale|rollout`，参数按动作白名单和类型校验，拒绝 `script`、`command`、任意脚本路径等字段；`GET /api/v1/deployments` 只列出当前作用域目标，执行结果未知转 `PENDING_RECONCILIATION`。
 - 工程检查 `GET /api/v1/engineering/checks` 默认检查模块入口完整性（`module-manifest`）、流程能力引用（`capability-references`）和能力目录（`capability-catalog`），只读并返回 `PASS|WARN|FAIL`。
-- 开发工具 `POST /api/v1/dev/commands/preview` 与 `POST /api/v1/dev/commands` 默认不挂载：仅当宿主注入启用的开发工具（`AINS_CONSOLE_DEV_TOOLS=true`）且处于 management 模式。提交端仍要求 `admin` 的 `dev.command` 权限、`devTools.sourceWrite`、`AINS_CONSOLE_SOURCE_WRITE=true` 与 `NODE_ENV !== 'production'` 同时成立。动作只有固定模板 `create_module`：先调用 `module-cli plan` 列出将生成文件，确认后调用 `module-cli create`；不提供任意命令、任意模板、在线编辑或生产源码写入。`NODE_ENV=production` 时预览可见但提交被拒，返回 `SOURCE_WRITE_DISABLED`。
+- 开发工具 `POST /api/v1/dev/commands/preview` 与 `POST /api/v1/dev/commands` 默认不挂载：仅当宿主注入启用的开发工具（`AINS_CONSOLE_DEV_TOOLS=true`）且处于 management 模式。提交端要求 `admin` 的 `dev.command` 权限、`devTools.sourceWrite`、`AINS_CONSOLE_SOURCE_WRITE=true`，且 `NODE_ENV`、`AINS_ENVIRONMENT`、`root.environment`、`options.environment` 四个来源去首尾空白并忽略大小写后均不为 `production`。任一来源为生产时预览仍返回影响信息但 `allowed=false`、`writes=false`、`reason=SOURCE_WRITE_DISABLED`，提交返回 `403 SOURCE_WRITE_DISABLED` 且不调用 `module-cli`。动作只有固定模板 `create_module`：先调用 `module-cli plan` 列出将生成文件，确认后调用 `module-cli create`；`plan` 输出严格提取并校验最后一个合法计划对象，不提供任意命令、任意模板、在线编辑或生产源码写入。
 
 **验证证据**
 
-- `pnpm test`：116/116 通过（含 `console-c7.test.ts` 4 项、`console-c8.test.ts` 3 项）。C7 覆盖管理模式启动门禁、身份/角色/作用域/伪造令牌、预览/确认/审计/账本/幂等/冲突/过期修订、能力暂停与流程取消、审计写失败回滚、重启后命令账本保留；C8 覆盖观测源降级/作用域/超时/体积、部署目标/白名单/参数校验/未知结果待核对且不重放、工程检查、开发命令预览/确认/生产禁用/无写入真实模块计划。
-- `pnpm test:console:ui`：`CONSOLE_PASS source`，并新增 `CONSOLE_MANAGEMENT_PASS`——真实浏览器中 viewer 无“管理操作”入口；admin 登录后可见入口，选择 `capability.pause`、填写 `agent.analyze@1` 与原因，预览显示可提交，确认后显示 `SUCCEEDED`，命令列表/审计出现 `capability.pause`、`ui pause` 与 `policy.changed`，移动宽度无横向溢出，退出再以 viewer 登录入口消失。
-- 完整 `pnpm verify` 退出码 0（macOS，Node v26.11.1，pnpm 10.30.3）：四套 typecheck、契约检查与 Web 构建通过；主测试 116/116（32 个测试文件）；`test:e2e` 通过；`ARTIFACTS_PASS API_WORKER_WEB_SPLIT`；浏览器 `CONSOLE_PASS source`、`CONSOLE_MANAGEMENT_PASS`、`V12_UI_PASS A19 A20`；`S01_PROBE_PASS`；脚手架 CLI 9/9 与 `verify:scaffold` 通过（`exampleConsole=CONSOLE_PASS example`、`blankConsole=CONSOLE_PASS blank`、`noExamples=passed`）。`CONSOLE_LOAD_PASS`：100,000 条合成任务，关闭基线 P50/P95 139.3/151.4 ms，开启并 4 并发标签 178.2/195.0 ms，采样耗时 142.8 ms、快照 37,058 B、完整周期约 555 ms、控制台读取 105 次 0 错误，关闭后回落 149.2/157.3 ms。V1.2 的隔离检查点 B7 在 C7/C8 之前已通过；C7/C8 修改了检查点允许范围之外的控制台文件，因此未重跑 `tools/flash/v12.mjs check`。
+- `pnpm test`：138/138 通过（33 个测试文件；含 `console-c7.test.ts` 7 项、`console-c8.test.ts` 14 项、`console-s02.test.ts` 8 项）。C7 覆盖管理模式启动门禁、身份/角色/作用域/伪造令牌、预览/确认/审计/账本/幂等/冲突/过期修订、策略/流程取消/部署预览原子单次消费与并发换键重放、旧库迁移、能力暂停与流程取消、审计写失败回滚、重启后命令账本保留；C8 覆盖观测源降级/作用域/超时/体积、部署目标/白名单/参数校验/预览与提交复核阻塞、未知结果待核对且不重放、审计预写与执行后审计/账本/transitions 失败转待核对、陈旧 `RUNNING` 无原键自动恢复与启动异常隔离、`recovery` 元数据、工程检查、开发命令预览/确认/生产禁用/无写入真实模块计划。S02 另有异常原文四处脱敏、四源生产禁写、SQLite 250ms 忙等待与非法值归一化、多进程 WAL 冷启动验证。
+- `pnpm test:console:ui`：`CONSOLE_PASS source` + `CONSOLE_MANAGEMENT_PASS`。真实浏览器中 viewer 无管理/审计入口；auditor 进入只读审计页且无写控件；admin/operator 仅见各自可用动作；管理模式标识为“管理模式”而非“只读”；阻塞项、零样本、命令状态、动作、错误码与审计事件中文化，原始代码与 UUID 折叠在可展开技术详情中且自动刷新保持展开状态/焦点；`INPUT` 与 `TEXTAREA` 在 10 秒自动刷新后保持焦点、草稿与选区；375px 当前导航横向可见且自动刷新不改变纵向滚动位置；无页面异常与令牌泄漏。
+- 完整 `pnpm verify` 退出码 0（macOS，Node v26.11.1，pnpm 10.30.3）：四套 typecheck、契约检查与 Web 构建通过；主测试 138/138（33 个测试文件）；`test:e2e` 通过；`ARTIFACTS_PASS API_WORKER_WEB_SPLIT`、`CONSOLE_PASS artifact`；浏览器 `CONSOLE_PASS source`、`CONSOLE_MANAGEMENT_PASS`、`V12_UI_PASS A19 A20`；`S01_PROBE_PASS`；脚手架 CLI 9/9 与 `verify:scaffold` 通过（`exampleConsole=CONSOLE_PASS example`、`blankConsole=CONSOLE_PASS blank`、`noExamples=passed`）。`CONSOLE_LOAD_PASS`：100,000 条合成任务，关闭基线 P50/P95 87.6/92.4 ms（最大 98.6 ms），开启控制台并 4 并发标签 134.8/143.9 ms（最大 515.7 ms），采样耗时 97.1 ms、快照 37,053 B、完整周期约 379.3 ms、控制台读取 90 次 0 错误/0 限频、业务库写入 0，关闭后回落 75.9/87.7 ms 且残留检查为 false；同树重复运行有正常波动（上一轮 123.7/133.6 → 185.4/195.0 ms）。V1.2 的隔离检查点 B7 与 `v12-b1`～`v12-b7` 集成测试随主测试通过；C7/C8/S0x 修改了 `tools/flash/v12.mjs` 检查点允许范围之外的控制台文件，因此未重跑 `tools/flash/v12.mjs check`。
 
 **已知限制**
 
-- 可信身份是本地 JSON 文件加 Bearer 令牌的参考实现，不是生产 IdP、SSO、RBAC 服务或密钥轮换系统；令牌权限变更需更新文件并重启。浏览器仅在 Chromium 1440/375 宽度验证。
-- 部署适配器参考实现由测试注入本地模拟/桩适配器验证，未接入真实 Kubernetes/云平台；外部动作的幂等与核对依赖适配器遵守协议，超时后的 `PENDING_RECONCILIATION` 需人工或后续 reconciler 核对。
-- 管理页面覆盖策略/实例/流程动作与审计记录；部署动作 `scale/rollout` 的参数表单、观测源原样查看、工程检查与开发命令目前通过 API 验收，未提供完整页面表单。开发命令只支持 `create_module` 固定模板。
-- 所有验证均在本机单进程 SQLite、合成数据与可控时钟/桩适配器下完成；未验证真实生产部署、多实例共享数据库、远程身份、桌面/移动壳。
+- 可信身份是本地 JSON 文件加 Bearer 令牌的参考实现，不是生产 IdP、SSO、RBAC 服务或密钥轮换系统；令牌权限变更需更新文件并重启。浏览器仅在 Chromium 1440/375 宽度验证，未覆盖其他浏览器、操作系统、真实移动设备或桌面/移动壳。
+- 部署适配器参考实现由测试注入本地模拟/桩适配器验证，未接入真实 Kubernetes/云平台；外部动作的幂等与核对依赖适配器遵守协议，超时或写回失败后的 `PENDING_RECONCILIATION` 仅持久化恢复元数据与审计，尚无自动 reconciler 或人工核对界面，需后续人工/运维流程核对。
+- 管理页面覆盖策略/实例/流程动作与审计记录；部署动作 `scale/rollout` 的参数表单、观测源原样查看、工程检查与开发命令目前通过 API 验收，未提供完整页面表单；前端对已知错误码有中文化映射，未知错误码回退为通用提示并把原始代码放入技术详情。开发命令只支持 `create_module` 固定模板，生产禁写门禁覆盖四个运行环境来源但不替代操作系统文件权限隔离。
+- SQLite 多进程验证覆盖 10 个子进程并发冷打开 WAL 文件库，不等于长期多实例共享数据库压力测试；忙等待/超时归一化只在本地合成库与锁实验下验证。控制台仍与业务宿主共享事件循环，100,000 条合成任务压测下采样仍会带来同步停顿，持续高频或更大规模需独立查询进程/只读副本。
+- 所有验证均在本机单进程 SQLite、合成数据与可控时钟/桩适配器下完成；未验证真实生产部署、多实例共享数据库读写、远程身份、桌面/移动壳及真实外部系统回执核对。
 
 
 #### C7 / C8 最终验收
 
 | 检查 | 最终复核证据 |
 |---|---|
-| 完整回归 | `pnpm verify` 退出码 0；主测试 116/116、typecheck 四套通过、`ARTIFACTS_PASS API_WORKER_WEB_SPLIT`、`CONSOLE_PASS source`、`CONSOLE_MANAGEMENT_PASS`、`V12_UI_PASS A19 A20`、`S01_PROBE_PASS`、脚手架 9/9、生成项目 `CONSOLE_PASS example/blank` |
-| 控制台专项 | `console-c7.test.ts` 4/4、`console-c8.test.ts` 3/3；源码浏览器 1440/375 宽度下 viewer 隐藏管理入口、admin 完成 `capability.pause` 预览→确认→账本/审计显示，退出后 viewer 入口消失；无页面异常与令牌泄漏 |
-| 性能基准 | `CONSOLE_LOAD_PASS`：100,000 条任务，关闭 P50/P95 139.3/151.4 ms；开启 + 4 并发标签 178.2/195.0 ms；采样 142.8 ms、快照 37,058 B、周期约 555 ms；105 次读取 0 错误；关闭后 149.2/157.3 ms |
+| 完整回归 | `pnpm verify` 退出码 0；主测试 138/138（33 个测试文件）、typecheck 四套通过、`ARTIFACTS_PASS API_WORKER_WEB_SPLIT`、`CONSOLE_PASS artifact/source`、`CONSOLE_MANAGEMENT_PASS`、`V12_UI_PASS A19 A20`、`S01_PROBE_PASS`、脚手架 9/9、生成项目 `CONSOLE_PASS example/blank` |
+| 控制台专项 | `console-c7.test.ts` 7/7、`console-c8.test.ts` 14/14、`console-s02.test.ts` 8/8；源码浏览器 1440/375 宽度下 viewer 隐藏管理/审计入口、auditor 只读审计、admin/operator 权限动作、预览→确认→账本/审计显示、阻塞项与错误码中文化、技术详情折叠与跨刷新保持、输入框/文本域焦点草稿选区保持、移动导航可见与滚动保持；无页面异常与令牌泄漏 |
+| 性能基准 | `CONSOLE_LOAD_PASS`：100,000 条任务，关闭 P50/P95 87.6/92.4 ms；开启 + 4 并发标签 134.8/143.9 ms；采样 97.1 ms、快照 37,053 B、周期约 379.3 ms；90 次读取 0 错误/0 限流、业务写入 0；关闭后 75.9/87.7 ms 且无残留（上一轮 123.7/133.6 → 185.4/195.0 ms） |
 | 边界与未完成 | 本机 JSON 身份 + Bearer 为参考实现，非生产 IdP；部署/观测适配器为宿主注入的桩/本地验证；管理页未提供部署参数表单与开发命令表单；未验证真实生产、远程访问、多实例共享数据库、桌面/移动壳；并发浏览器/采样开销见上，持续高频需独立进程/只读副本 |
+
+
+### S01～S04 稳定性回归与第一阶段收官
+
+S01（受控命令审计/账本/待核对与阻塞项）、S02（异常脱敏、四源生产禁写、SQLite 忙等待与多进程 WAL）、S03（管理模式标识、主视图去机器值与中文化、`auditor` 只读审计入口、焦点与移动导航保持）已分别通过独立复核。S04 逐项核对原始体检 10 项问题并补齐缺口，未改变业务运行时语义；全量 `pnpm verify` 在最终代码上首次运行退出码 0。
+
+**10 项反例覆盖对照**
+
+| 原体检问题 | 固化测试文件与用例 | 核心断言 |
+|---|---|---|
+| 1. 部署预览阻塞项禁止提交（原始、提交时新增、受阻 `process.cancel`） | `tests/integration/console-c8.test.ts`：`S01 部署预览阻塞项在预览与提交复核时均拒绝且无副作用`、`S01 修复：受阻 process.cancel 预览在服务端拦截且不写虚假成功审计` | 预览 `allowed=false`；提交 409 `PREVIEW_BLOCKED`；原始阻塞项清除后仍拒绝；提交复核新增阻塞项阻止执行且不消耗预览；受阻 `process.cancel` 不写命令/成功审计 |
+| 2. 预览一次性消费防换幂等键重放（部署、`process.cancel`、策略，并发与旧库迁移） | `console-c8.test.ts`：`S01 部署预览原子单次消费且换键或并发均不重放`；`console-c7.test.ts`：`S01 策略预览原子单次消费且并发换键不重放`、`S01 process.cancel 预览原子单次消费且同键重试返回原命令`、`S01 既有数据库升级保留历史重复命令并阻止旧预览跨键重放` | 同键重复返回原命令；换键/并发 409 `PREVIEW_STALE`；仅一条命令；旧库保留历史重复命令并回填已消费预览，旧预览跨键拒绝 |
+| 3. 外部部署成功后审计/账本/transition 故障转待核对，无原键自动恢复，含 `recovery` 与启动隔离 | `console-c8.test.ts`：`S01 部署命令审计不可写时执行前拒绝、执行后回写失败转待核对且不重放`、`S01 修复：transition 写入失败不改标审计错误且兜底审计与待核对落盘`、`S01 修复：账本 UPDATE 失败返回 503 而非合成待核对，恢复写后读取超时恢复且不重放`、`S01 修复：进程重启后陈旧 RUNNING 部署命令无需原幂等键自动恢复且不重放`、`S01 修复：适配器超时待核对结果包含完整 recovery 元数据`、`S01 收口：启动与读取扫描隔离陈旧恢复异常，后续重试可恢复且不拖垮服务`、`S01 收口：非法 deploymentTimeoutMs 归一化默认值且无 Timeout 告警`、`tests/integration/console-s02.test.ts`：`S02 部署异常脱敏：异步拒绝、同步抛错和超时均不泄露原始错误并保留 recovery` | 预审计失败不调用外部适配器；执行后审计/账本/transition 失败落 `AUDIT_WRITE_FAILED`/`LEDGER_WRITE_FAILED` 与完整 `recovery`；重试不重放；陈旧 `RUNNING` 启动/读取/重试自动转待核对；恢复异常隔离且警告脱敏 |
+| 4. 适配器异常原文脱敏（响应/命令列表/详情/审计） | `console-s02.test.ts`：`S02 部署异常脱敏：异步拒绝、同步抛错和超时均不泄露原始错误并保留 recovery` | 异步拒绝、同步抛错、超时、plan 异常均只返回稳定错误码；响应、命令列表、详情、审计及数据库行不含路径/令牌/原始文本 |
+| 5. 生产环境源码写入门禁四源 | `console-s02.test.ts`：`S02 生产环境源码写入门禁同时覆盖 NODE_ENV、AINS_ENVIRONMENT 与 environment 选项`；`console-c8.test.ts`：`C8 工程检查只读、开发命令预览确认门禁与生产禁写` | `NODE_ENV`、`AINS_ENVIRONMENT`、`root.environment`、`options.environment`（含大小写/空白归一化及不能被非生产选项覆盖）任一为 `production` 时预览 `allowed=false`、提交 403 `SOURCE_WRITE_DISABLED` 且不调用写入 |
+| 6. SQLite 只读忙等待 250ms、非法值归一化、多进程 WAL 冷启动 | `console-s02.test.ts`：`S02 SQLite 只读连接严格应用 timeoutMs、非法值归一化且写锁下短超时失败`、`S02 控制台 dbTimeoutMs 全部非法值安全回退 250 且 0/-0 不触发 TypeError`、`S02 控制台读路径与命令写路径遇 SQLITE_BUSY 返回脱敏 503 且不泄露 SQLite 文本`、`S02 多进程并发冷打开同一 SQLite 文件库零 database is locked 失败` | 只读连接 250ms 生效、默认写连接 5000ms、非法值归一化且不抛 TypeError；锁超时返回脱敏 503；10 个子进程两轮并发冷启动 WAL 无 `database is locked` |
+| 7. 管理模式动态标识（不显示“只读”） | `tests/e2e/console-management-check.mjs`（`CONSOLE_MANAGEMENT_PASS`） | admin/operator 顶栏为“管理模式/本机 · 受控管理模式”，不含“只读”；viewer 为“只读”；auditor 为“只读审计” |
+| 8. 主视图去机器值与中文化（阻塞项、零样本、状态/动作/错误码/审计事件、无 UUID、技术详情折叠且跨刷新保持） | `tests/e2e/console-check.mjs`（`CONSOLE_PASS`）、`tests/e2e/console-management-check.mjs`（`CONSOLE_MANAGEMENT_PASS`）、`tests/integration/console-c6.test.ts`（零样本/未知原因） | 概览 `NO_SAMPLES`/机器字段不直出且零样本不重复；阻塞项中文去重、原始代码仅在技术详情；`SUCCEEDED`/`PENDING_RECONCILIATION`、动作、错误码与审计事件中文、原始代码折叠；主视图无流程 UUID；技术详情按需折叠，自动刷新后保持展开项与焦点 |
+| 9. `auditor` 只读审计入口与前后端权限一致 | `console-c7.test.ts`：`C7 身份、角色权限、作用域与伪造凭据`；`console-management-check.mjs`（`CONSOLE_MANAGEMENT_PASS`） | `/session` 对 auditor 返回 `canManage=false`、`canViewManagement=true`，可读 `/commands`、`/audit`，写预览 403；viewer 无入口且读写路由被拒；auditor 浏览器仅有只读审计页与只读提示、无写控件；admin/operator 权限动作与审计面板按角色隔离 |
+| 10. 10 秒自动刷新保持输入框（含 `TEXTAREA`）焦点/草稿/选区；375px 移动导航可见且滚动不跳顶 | `console-management-check.mjs`（`CONSOLE_MANAGEMENT_PASS`）、`console-check.mjs`（`CONSOLE_PASS`） | `INPUT`、`SELECT`、`TEXTAREA` 刷新后保持焦点/值/选区（`INPUT`/`TEXTAREA` 走 10 秒自动刷新）；375px 无横向溢出、当前导航项可见、自动刷新后 `scrollY` 不变 |
+
+**文档同步要点**
+
+- `docs/CONSOLE-DESIGN.md`：补充稳定错误码 `PREVIEW_BLOCKED`、`AUDIT_WRITE_FAILED`、`LEDGER_WRITE_FAILED` 与 `recovery` 元数据；补充 `deployment.command.started` 预审计、陈旧 `RUNNING` 自动恢复与异常隔离；补充 `/session.canViewManagement`、可选 `targetLabel`、四源生产环境源码写入门禁；补充控制台只读连接 250ms 与通用 5000ms 忙等待/非法值归一化，以及管理模式标识、本地化、技术详情和 375px 交互口径。
+- `docs/ai/CONSOLE.md`：更正 C7/C8 的测试数量、浏览器验收范围与限制说明，补充 S01～S04 覆盖对照与本轮 `pnpm verify`/压测实测数据；保留尚无自动 reconciler、真实部署未接入、仅 Chromium、本机参考身份等未验证边界，不夸大验收范围。
+
+**S04 补充与额外修复**
+
+- 核对发现 10 项问题均已有自动化覆盖；S04 仅补齐四个断言缺口并补充前端新错误码映射：策略预览并发换键单次消费测试、viewer 读写路由被拒断言、`INPUT` 10 秒自动刷新焦点/选区测试、`PENDING_RECONCILIATION`/`LEDGER_WRITE_FAILED` 中文与原始代码折叠测试；`console.js` 新增 `AUDIT_WRITE_FAILED`、`LEDGER_WRITE_FAILED`、`IDEMPOTENCY_CONFLICT`、`SOURCE_WRITE_DISABLED`、`MODULE_PREVIEW_FAILED` 的中文标签与指引。
+- 全量 `pnpm verify` 未因 S01～S03 改动出现失败，无需修改业务运行时逻辑。
+
+**S04 最终实测结果（2026-12-24，macOS，Node v26.11.1，pnpm 10.30.3）**
+
+| 阶段 | 实测结果 |
+|---|---|
+| `pnpm verify` 总退出码 | 0 |
+| 类型/契约/构建 | 四套 `tsc` 通过；`check:contracts` 通过；Web 构建通过（保留既有依赖体积提示） |
+| 主测试 | 33 个测试文件，138/138 通过 |
+| `test:e2e` | API/Worker E2E 通过 |
+| `test:artifacts` | 构建 server/worker/local-kit；`ARTIFACTS_PASS API_WORKER_WEB_SPLIT`；`CONSOLE_PASS artifact` |
+| `test:console:ui` | `CONSOLE_PASS source`、`CONSOLE_MANAGEMENT_PASS` |
+| `test:console:load` | `CONSOLE_LOAD_PASS`：100,000 任务；关闭基线 P50/P95 87.6/92.4 ms（最大 98.6 ms）；开启 + 4 并发标签 134.8/143.9 ms（最大 515.7 ms）；采样 97.1 ms、快照 37,053 B、周期 379.3 ms；90 次控制台读取 0 错误/0 限流、业务库写入 0；关闭后 75.9/87.7 ms，无残留；上一轮同树实测 123.7/133.6 → 185.4/195.0 ms |
+| `test:ui` | `V12_UI_PASS A19 A20` |
+| `test:s01` | `S01_PROBE_PASS` |
+| `test:scaffold` / `verify:scaffold` | 脚手架 CLI 9/9；`exampleConsole=CONSOLE_PASS example`、`blankConsole=CONSOLE_PASS blank`、`noExamples=passed`；`scaffold smoke passed` |
+
+**遗留风险与未验证边界**
+
+- 真实生产身份、远程访问、真实 Kubernetes/云部署、外部回执核对与自动 reconciler 均未实现/未验证；`PENDING_RECONCILIATION` 目前依赖审计、`recovery` 字段与人工运维跟进。
+- SQLite 多进程冷启动和锁超时已测，但未验证长期多实例共享数据库并发写、超大历史数据迁移耗时或断电恢复；控制台与业务同进程，100k 合成任务下单次采样仍有约 0.15s 聚合阻塞。
+- 浏览器仅验证 Chromium 1440/375 宽度；管理页面未提供部署参数表单、观测源视图、工程检查与开发命令表单；前端中文化对未知错误码采用通用回退而非逐码穷举。
+- 四源生产禁写门禁与本地 JSON 身份属于控制台层校验，不构成完整操作系统权限沙箱或生产 IAM。
