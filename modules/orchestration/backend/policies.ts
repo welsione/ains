@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { TenantContext } from '../../../foundation/runtime/core/context.js';
 import type { DatabaseConnection } from '../../../foundation/runtime/server/database.js';
+import { normalizeEnvironmentName } from '../database/schema.js';
 
 export type LifecycleState = 'ACTIVE' | 'DEPRECATED' | 'RETIRED';
 export type PolicyTargetType = 'service' | 'capability' | 'instance';
@@ -82,7 +83,7 @@ export class RuntimePolicies {
     now?: () => Date;
   }) {
     this.db = options.db;
-    this.environment = options.environment ?? 'local';
+    this.environment = normalizeEnvironmentName(options.environment ?? 'local');
     this.now = options.now ?? (() => new Date());
   }
 

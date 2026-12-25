@@ -10,6 +10,7 @@ import {
 import type { ContractRegistry } from '../../../foundation/runtime/contracts/schema-registry.js';
 import type { DatabaseConnection } from '../../../foundation/runtime/server/database.js';
 import { runInTransaction } from '../../../foundation/runtime/server/database.js';
+import { assertDatabaseEnvironment } from '../database/schema.js';
 import type { CapabilityRegistry } from '../../governance/backend/public.js';
 import { resolveFullCapabilityRef } from '../../governance/backend/public.js';
 import type { WorkerSessionRegisterV2 } from '../../../.ains/generated/modules/orchestration/contracts/worker-session-register/v2.js';
@@ -37,6 +38,8 @@ import {
   type ReleaseManifest,
 } from './releases.js';
 import type { RuntimePolicies } from './policies.js';
+import { WorkflowRuntime } from './workflow-runtime.js';
+import { WorkflowRegistry } from './workflow-registry.js';
 
 export interface WorkerScope {
   tenantId: string;
@@ -74,6 +77,7 @@ export interface SessionServiceOptions {
   expireTtlMs?: number;
   receiptTtlMs?: number;
   policies?: RuntimePolicies;
+  runtime?: Pick<WorkflowRuntime, 'sweepTimeouts'>;
 }
 
 export interface LeasedTaskView {
@@ -243,13 +247,16 @@ export class WorkerSessionService {
   private readonly expireTtlMs: number;
   private readonly receiptTtlMs: number;
   private readonly policies: RuntimePolicies | undefined;
+  private readonly sweepRuntime: Pick<WorkflowRuntime, 'sweepTimeouts'>;
 
   constructor(options: SessionServiceOptions) {
     this.db = options.db;
     this.contracts = options.contracts;
     this.capabilities = options.capabilities;
-    this.environment = options.environment ?? 'local';
     this.now = options.now ?? (() => new Date());
+    this.environment = assertDatabaseEnvironment(this.db, options.environment ?? 'local', {
+      now: this.now,
+    });
     this.identity = options.identity ?? { mode: 'local', principals: [] };
     this.releases =
       options.releases ?? [buildLocalReleaseManifest(options.capabilities.list())];
@@ -258,6 +265,16 @@ export class WorkerSessionService {
     this.expireTtlMs = options.expireTtlMs ?? HEARTBEAT_EXPIRE_TTL_MS;
     this.receiptTtlMs = options.receiptTtlMs ?? 600_000;
     this.policies = options.policies;
+    this.sweepRuntime =
+      options.runtime ??
+      new WorkflowRuntime({
+        db: this.db,
+        registry: new WorkflowRegistry(this.contracts, [], this.capabilities),
+        contracts: this.contracts,
+        capabilities: this.capabilities,
+        environment: this.environment,
+        now: this.now,
+      });
   }
 
   private timestamp(): string {
@@ -1112,6 +1129,41 @@ export class WorkerSessionService {
     const nowMs = now.getTime();
     const nowIso = now.toISOString();
     const scope = worker.context;
+    // Sweep expired leases outside the lease transaction so a v2-only worker
+    // recovers crashed attempts without requiring a management read request.
+    // Only an authenticated ONLINE session triggers recovery; rejected polls
+    // remain side-effect free.
+    const preflight = this.sessionRow(sessionId);
+    const preflightOnline =
+      preflight !== undefined &&
+      preflight.environment === this.environment &&
+      preflight.tenant_id === scope.tenantId &&
+      preflight.app_id === scope.appId &&
+      preflight.principal_id === worker.principal.principalId &&
+      preflight.status === 'ACTIVE' &&
+      this.runtimeOf(preflight, nowMs).state === 'ONLINE';
+    if (preflightOnline && request.refs !== undefined) {
+      const bindings = this.bindingsForSession(sessionId);
+      const registered = new Set(bindings.map((binding) => binding.ref));
+      const invalid = request.refs.filter((ref) => !registered.has(ref));
+      if (invalid.length > 0) {
+        this.audit(scope, worker.principal.principalId, 'session.poll_rejected', {
+          targetType: 'worker-session',
+          targetId: sessionId,
+          reason: 'BINDING_NOT_AUTHORIZED',
+        });
+        throw badRequest(
+          'INVALID_BINDINGS',
+          `Poll filter references bindings not registered on this session: ${invalid.join(', ')}`,
+        );
+      }
+    }
+    if (preflightOnline) {
+      this.sweepRuntime.sweepTimeouts({
+        tenantId: scope.tenantId,
+        appId: scope.appId,
+      });
+    }
 
     const result = runInTransaction<{ value: PollResponse } | { error: HttpError }>(this.db, () => {
       const access = this.resolveSessionAccess(worker, sessionId, this.sessionRow(sessionId));
@@ -1277,7 +1329,8 @@ export class WorkerSessionService {
                   t.storage_scope, t.created_at, p.resolved_json AS resolved_json,
                   p.trace_id AS trace_id, p.workflow_id AS workflow_id,
                   p.workflow_version AS workflow_version
-           FROM tasks t JOIN processes p ON p.id = t.process_id
+           FROM tasks t
+           JOIN processes p ON p.id = t.process_id
            WHERE t.tenant_id = ? AND t.app_id = ? AND t.state = 'QUEUED'
              AND t.available_at <= ?
              AND (t.queue_deadline_at IS NULL OR t.queue_deadline_at > ?)

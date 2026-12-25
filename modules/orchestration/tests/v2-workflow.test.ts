@@ -8,13 +8,16 @@ import { ContractRegistry } from '../../../foundation/runtime/contracts/schema-r
 import { openDatabaseConnection } from '../../../foundation/runtime/server/database.js';
 import { CapabilityRegistry } from '../../governance/backend/public.js';
 import {
+  WorkerSessionService,
   WorkflowRegistry,
   WorkflowRuntime,
+  buildLocalReleaseManifest,
   ensureOrchestrationSchema,
   loadWorkflowDefinitions,
   type WorkflowContext,
   type WorkflowDefinition,
 } from '../backend/public.js';
+import { createSessionHandle, type LeasedTaskView, type SessionHandle } from '../../../tests/integration/v2-session-helper.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
@@ -62,6 +65,50 @@ function makeHarness(options: {
     modelTokenBudgets: options.budgets,
     defaultModelTokenBudget: options.defaultBudget ?? 2400,
   });
+  const releases = [
+    buildLocalReleaseManifest(capabilities.list(), {
+      releaseId: 'v2-test-release',
+      build: 'v2-test',
+    }),
+  ];
+  const principal = {
+    principalId: 'w-v2',
+    token: 'token-v2',
+    scopes: [
+      { tenantId: 'tenant-a', appId: 'app-a' },
+      { tenantId: 'tenant-b', appId: 'app-a' },
+    ],
+    storageScope: 'local',
+  };
+  const sessions = new WorkerSessionService({
+    db,
+    contracts,
+    capabilities,
+    now: () => clock,
+    identity: { mode: 'local', principals: [principal] },
+    releases,
+  });
+  const handles = new Map<string, SessionHandle>();
+  const taskHandles = new WeakMap<object, SessionHandle>();
+  function handleFor(context: WorkflowContext): SessionHandle {
+    const key = `${context.tenantId}:${context.appId}`;
+    let handle = handles.get(key);
+    if (!handle) {
+      handle = createSessionHandle({
+        sessions,
+        runtime,
+        capabilities,
+        context,
+        principal,
+        releaseId: 'v2-test-release',
+        refs: ['crawler.fetch@1', 'agent.analyze@1', 'business.persist@1'],
+        instanceId: `replica-${context.tenantId}-${context.appId}`,
+        bootId: `boot-${context.tenantId}-${context.appId}`,
+      });
+      handles.set(key, handle);
+    }
+    return handle;
+  }
   return {
     contracts,
     capabilities,
@@ -69,6 +116,9 @@ function makeHarness(options: {
     registry,
     db,
     runtime,
+    sessions,
+    handleFor,
+    taskHandles,
     advance(ms: number) {
       clock = new Date(clock.getTime() + ms);
     },
@@ -95,7 +145,21 @@ function start(
 }
 
 function poll(h: ReturnType<typeof makeHarness>, taskType: string, context = ctx) {
-  return h.runtime.pollTask({ workerId: 'w-v2', taskTypes: [taskType], context });
+  const handle = h.handleFor(context);
+  const ref = taskType.includes('@') ? taskType : `${taskType}@1`;
+  const task = handle.poll([ref]);
+  if (task) h.taskHandles.set(task, handle);
+  return task;
+}
+
+function report(
+  h: ReturnType<typeof makeHarness>,
+  task: LeasedTaskView,
+  payload: Record<string, unknown>,
+  context = ctx,
+) {
+  const handle = h.taskHandles.get(task) ?? h.handleFor(context);
+  return handle.report(task, payload);
 }
 
 const fetchOutput = { contentRef: 'object://demo-content/p/op/content.html' };
@@ -126,42 +190,27 @@ test('v2: platform assembles minimal inputs from explicit field bindings', (t) =
   assert.equal(fetch.capabilityVersion, 1);
   assert.equal(fetch.operationId, `op_${started.process.id}_fetch`);
   assert.ok(!Object.hasOwn(fetch.input, 'orderId'));
-  h.runtime.reportTask(
-    fetch.id,
-    {
-      attempt: 1,
-      status: 'SUCCEEDED',
-      output: fetchOutput,
-      execution: {
-        implementationVersion: 'crawler-test',
-        configVersion: 'config-1',
-      },
-    },
-    ctx,
-  );
+  report(h, fetch, {
+    attempt: 1,
+    status: 'SUCCEEDED',
+    output: fetchOutput,
+  }, ctx);
 
   const analyze = poll(h, 'agent.analyze')!;
   assert.deepEqual(analyze.input, { contentRef: fetchOutput.contentRef });
   assert.ok(!Object.hasOwn(analyze.input, 'orderId'));
   assert.ok(!Object.hasOwn(analyze.input, 'sourceUrl'));
   assert.equal(analyze.operationId, `op_${started.process.id}_analyze`);
-  const analyzeResult = h.runtime.reportTask(
-    analyze.id,
-    {
-      attempt: 1,
-      status: 'SUCCEEDED',
-      output: analyzeOutput,
-      execution: {
-        implementationVersion: 'analyzer-test-2',
-        configVersion: 'rules-2',
-        modelVersion: 'model-2',
-        promptVersion: 'prompt-2',
-      },
-      usage: { modelTokens: 70 },
-    },
-    ctx,
+  const analyzeResult = report(h, analyze, {
+    attempt: 1,
+    status: 'SUCCEEDED',
+    output: analyzeOutput,
+    usage: { modelTokens: 70 },
+  }, ctx);
+  assert.equal(
+    analyzeResult.task.execution?.implementationVersion,
+    h.capabilities.getByRef('agent.analyze@1').runtime.implementationVersion,
   );
-  assert.equal(analyzeResult.task.execution?.implementationVersion, 'analyzer-test-2');
   assert.equal(analyzeResult.task.usage?.modelTokens, 70);
 
   const save = poll(h, 'business.persist')!;
@@ -175,19 +224,11 @@ test('v2: platform assembles minimal inputs from explicit field bindings', (t) =
   assert.ok(!Object.hasOwn(save.input, 'sourceUrl'));
   assert.equal(save.operationId, `op_${started.process.id}_save`);
 
-  const final = h.runtime.reportTask(
-    save.id,
-    {
-      attempt: 1,
-      status: 'SUCCEEDED',
-      output: persistOutput,
-      execution: {
-        implementationVersion: 'persist-test',
-        configVersion: 'db-1',
-      },
-    },
-    ctx,
-  );
+  const final = report(h, save, {
+    attempt: 1,
+    status: 'SUCCEEDED',
+    output: persistOutput,
+  }, ctx);
   assert.equal(final.process.state, 'COMPLETED');
   assert.deepEqual(final.process.output, persistOutput);
   assert.deepEqual(
@@ -294,20 +335,15 @@ test('v2: declared error retries under the same operationId and undeclared error
   t.after(() => h.close());
   const started = start(h);
   const first = poll(h, 'crawler.fetch')!;
-  h.runtime.reportTask(
-    first.id,
-    {
-      attempt: 1,
-      status: 'FAILED',
-      error: {
-        code: 'SOURCE_UNAVAILABLE',
-        message: 'temporary',
-        retryable: true,
-      },
-      execution: { implementationVersion: 'crawler-test', configVersion: 'c1' },
+  report(h, first, {
+    attempt: 1,
+    status: 'FAILED',
+    error: {
+      code: 'SOURCE_UNAVAILABLE',
+      message: 'temporary',
+      retryable: true,
     },
-    ctx,
-  );
+  }, ctx);
   h.advance(100);
   const retry = poll(h, 'crawler.fetch')!;
   assert.equal(retry.attempt, 2);
@@ -315,23 +351,16 @@ test('v2: declared error retries under the same operationId and undeclared error
   assert.equal(retry.operationId, first.operationId);
   assert.deepEqual(retry.input, first.input);
 
-  h.runtime.reportTask(
-    retry.id,
-    { attempt: 2, status: 'SUCCEEDED', output: fetchOutput },
-    ctx,
-  );
+  report(h, retry, { attempt: 2, status: 'SUCCEEDED', output: fetchOutput }, ctx);
   const analyze = poll(h, 'agent.analyze')!;
 
   // Worker returns an error that is not declared by agent.analyze@1.
-  h.runtime.reportTask(
-    analyze.id,
-    {
-      attempt: 1,
-      status: 'FAILED',
-      error: { code: 'TOTALLY_UNKNOWN', message: 'bad', retryable: false },
-    },
-    ctx,
-  );
+  report(h, analyze, {
+    attempt: 1,
+    status: 'FAILED',
+    error: { code: 'TOTALLY_UNKNOWN', message: 'bad', retryable: false },
+    usage: { modelTokens: 10 },
+  }, ctx);
   const detail = h.runtime.getProcess(started.process.id, ctx);
   assert.equal(detail.process.state, 'FAILED');
   assert.equal(detail.process.error?.code, 'CONTRACT_VIOLATION');
@@ -347,20 +376,18 @@ test('v2: score above 100 fails output contract and never dispatches persist', (
   t.after(() => h.close());
   const started = start(h);
   const fetch = poll(h, 'crawler.fetch')!;
-  h.runtime.reportTask(
-    fetch.id,
-    { attempt: 1, status: 'SUCCEEDED', output: fetchOutput },
-    ctx,
-  );
+  report(h, fetch, { attempt: 1, status: 'SUCCEEDED', output: fetchOutput }, ctx);
   const analyze = poll(h, 'agent.analyze')!;
   assert.throws(
     () =>
-      h.runtime.reportTask(
-        analyze.id,
+      report(
+        h,
+        analyze,
         {
           attempt: 1,
           status: 'SUCCEEDED',
           output: { ...analyzeOutput, score: 120 },
+          usage: { modelTokens: 70 },
         },
         ctx,
       ),
@@ -390,27 +417,19 @@ test('v2: model token quotas are isolated by tenant/app and cancel releases rese
   ): Promise<string> {
     const started = start(h, businessKey, { ...input, orderId }, undefined, context);
     const fetch = poll(h, 'crawler.fetch', context)!;
-    h.runtime.reportTask(
-      fetch.id,
-      { attempt: 1, status: 'SUCCEEDED', output: fetchOutput },
-      context,
-    );
+    report(h, fetch, { attempt: 1, status: 'SUCCEEDED', output: fetchOutput }, context);
     return started.process.id;
   }
 
   // 1) first flow reserves 120, reports 70 actual -> used 70.
   const firstId = await runThroughAnalyze('quota-1', ctx, 'ORD-Q1');
   const firstAnalyze = poll(h, 'agent.analyze')!;
-  h.runtime.reportTask(
-    firstAnalyze.id,
-    {
-      attempt: 1,
-      status: 'SUCCEEDED',
-      output: analyzeOutput,
-      usage: { modelTokens: 70 },
-    },
-    ctx,
-  );
+  report(h, firstAnalyze, {
+    attempt: 1,
+    status: 'SUCCEEDED',
+    output: analyzeOutput,
+    usage: { modelTokens: 70 },
+  }, ctx);
   assert.deepEqual(h.runtime.getResourceUsage(ctx)[0], {
     resource: 'modelTokens',
     used: 70,
@@ -421,16 +440,12 @@ test('v2: model token quotas are isolated by tenant/app and cancel releases rese
   // 2) second flow fits after reserving 120 (70 + 120 <= 200).
   const secondId = await runThroughAnalyze('quota-2', ctx, 'ORD-Q2');
   const secondAnalyze = poll(h, 'agent.analyze')!;
-  h.runtime.reportTask(
-    secondAnalyze.id,
-    {
-      attempt: 1,
-      status: 'SUCCEEDED',
-      output: analyzeOutput,
-      usage: { modelTokens: 70 },
-    },
-    ctx,
-  );
+  report(h, secondAnalyze, {
+    attempt: 1,
+    status: 'SUCCEEDED',
+    output: analyzeOutput,
+    usage: { modelTokens: 70 },
+  }, ctx);
   assert.equal(h.runtime.getProcessRecord(firstId, ctx).state, 'RUNNING');
   assert.equal(h.runtime.getProcessRecord(secondId, ctx).state, 'RUNNING');
   assert.equal(h.runtime.getResourceUsage(ctx)[0].used, 140);
@@ -446,16 +461,12 @@ test('v2: model token quotas are isolated by tenant/app and cancel releases rese
   const otherCtx = { tenantId: 'tenant-b', appId: 'app-a', userId: 'other' };
   const otherId = await runThroughAnalyze('quota-1', otherCtx, 'ORD-OTHER');
   const otherAnalyze = poll(h, 'agent.analyze', otherCtx)!;
-  h.runtime.reportTask(
-    otherAnalyze.id,
-    {
-      attempt: 1,
-      status: 'SUCCEEDED',
-      output: analyzeOutput,
-      usage: { modelTokens: 80 },
-    },
-    otherCtx,
-  );
+  report(h, otherAnalyze, {
+    attempt: 1,
+    status: 'SUCCEEDED',
+    output: analyzeOutput,
+    usage: { modelTokens: 80 },
+  }, otherCtx);
   assert.equal(h.runtime.getProcessRecord(otherId, otherCtx).state, 'RUNNING');
   assert.equal(h.runtime.getResourceUsage(otherCtx)[0].used, 80);
 });
@@ -465,11 +476,7 @@ test('v2: cancellation returns a queued model-token reservation', (t) => {
   t.after(() => h.close());
   const started = start(h);
   const fetch = poll(h, 'crawler.fetch')!;
-  h.runtime.reportTask(
-    fetch.id,
-    { attempt: 1, status: 'SUCCEEDED', output: fetchOutput },
-    ctx,
-  );
+  report(h, fetch, { attempt: 1, status: 'SUCCEEDED', output: fetchOutput }, ctx);
   assert.equal(h.runtime.getResourceUsage(ctx)[0].reserved, 120);
   h.runtime.cancelProcess(started.process.id, ctx);
   assert.deepEqual(h.runtime.getResourceUsage(ctx)[0], {

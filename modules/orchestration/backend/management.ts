@@ -4,6 +4,7 @@ import { badRequest, conflict, HttpError, notFound } from '../../../foundation/r
 import { stableJson } from '../../../foundation/runtime/core/stable-json.js';
 import type { DatabaseConnection } from '../../../foundation/runtime/server/database.js';
 import { runInTransaction } from '../../../foundation/runtime/server/database.js';
+import { normalizeEnvironmentName } from '../database/schema.js';
 import { sha256Hex } from '../../../foundation/runtime/contracts/digest.js';
 import {
   isCapabilityStep,
@@ -315,7 +316,7 @@ export class PolicyManagementService {
 
   constructor(options: PolicyManagementOptions) {
     this.db = options.db;
-    this.environment = options.environment ?? 'local';
+    this.environment = normalizeEnvironmentName(options.environment ?? 'local');
     this.now = options.now ?? (() => new Date());
     this.policies = options.policies;
     this.capabilities = options.capabilities;
@@ -1221,6 +1222,41 @@ export class PolicyManagementService {
       retireBlockers: impact.blockers,
       pendingConfirmation: impact.pendingConfirmation,
     };
+  }
+
+  describeTarget(
+    targetType: string | null | undefined,
+    targetId: string | null | undefined,
+    scope: { tenantId: string; appId: string },
+  ): string | undefined {
+    if (!targetType || !targetId) return undefined;
+    if (targetType === 'process') {
+      const row = this.db
+        .prepare(
+          `SELECT workflow_id, workflow_version, business_key
+           FROM processes WHERE id = ? AND tenant_id = ? AND app_id = ?`,
+        )
+        .get(targetId, scope.tenantId, scope.appId) as
+        | { workflow_id: string; workflow_version: number; business_key: string }
+        | undefined;
+      if (!row) return '流程实例';
+      const definition = this.registry.list().find(
+        (item) => item.id === row.workflow_id && item.version === Number(row.workflow_version),
+      );
+      const title = definition?.title || '流程实例';
+      const key = row.business_key?.trim();
+      return key ? `${title} · ${key}` : title;
+    }
+    if (
+      targetType === 'capability' ||
+      targetType === 'deployment' ||
+      targetType === 'instance' ||
+      targetType === 'service' ||
+      targetType === 'workflow'
+    ) {
+      return targetId;
+    }
+    return undefined;
   }
 
   listAuditEvents(

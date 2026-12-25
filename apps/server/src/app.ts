@@ -61,6 +61,7 @@ export interface RootAppOptions {
   now?: () => Date;
   environment?: string;
   queueWaitMs?: number;
+  sweepIntervalMs?: number | false;
   releases?: ReleaseManifest[];
   workerIdentity?: LocalWorkerIdentityConfig;
   modules: readonly RegistryModuleEntry[];
@@ -80,12 +81,42 @@ export interface RootApp {
   sessions: WorkerSessionService;
   policies: PlatformRuntimePolicies;
   management: PlatformPolicyManagementService;
+  environment: string;
+  close(): Promise<void>;
 }
 
 function moduleEntry(modules: readonly RegistryModuleEntry[], id: string): Record<string, unknown> {
   const found = modules.find((module) => module.id === id);
   if (!found) throw new Error(`已启用的服务端模块缺少入口: ${id}`);
   return found.entry;
+}
+
+function normalizeEnvironmentName(value: string | undefined): string {
+  const normalized = (value ?? 'local').trim().toLowerCase();
+  return normalized || 'local';
+}
+
+function normalizeSweepIntervalMs(value: number | false | undefined): number {
+  if (value === false || value === 0) return 0;
+  if (value === undefined) return 5_000;
+  if (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 10 &&
+    value <= 2_147_483_647
+  ) {
+    return value;
+  }
+  console.warn('[AINS] invalid sweepIntervalMs configuration; using default 5000ms');
+  return 5_000;
+}
+
+function sanitizedSweepFailureCode(error: unknown): string {
+  const candidate = (error as { code?: unknown } | null)?.code;
+  if (typeof candidate === 'string' && /^[A-Z0-9_]{1,64}$/.test(candidate)) {
+    return candidate;
+  }
+  return 'UNKNOWN';
 }
 
 export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
@@ -127,7 +158,10 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     dirs: string | string[],
   ) => GovernanceCapabilityRegistry;
 
-  const ensureOrchestrationSchema = orchestrationEntry.ensureOrchestrationSchema as (db: DatabaseConnection) => void;
+  const ensureOrchestrationSchema = orchestrationEntry.ensureOrchestrationSchema as (
+    db: DatabaseConnection,
+    options?: { environment?: string; now?: () => Date },
+  ) => void;
   const loadWorkflowDefinitions = orchestrationEntry.loadWorkflowDefinitions as (
     contracts: ContractRegistry,
     capabilities: GovernanceCapabilityRegistry,
@@ -162,6 +196,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     identity?: LocalWorkerIdentityConfig;
     releases?: ReleaseManifest[];
     policies?: PlatformRuntimePolicies;
+    runtime?: WorkflowRuntime;
   }) => WorkerSessionService;
   const RuntimePoliciesCtor = orchestrationEntry.RuntimePolicies as new (options: {
     db: DatabaseConnection;
@@ -186,9 +221,19 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
   ) => LocalWorkerIdentityConfig;
   const workflowContextForResponse = orchestrationEntry.workflowContextForResponse as (definition: { id: string; version: number }) => unknown;
 
+  const environment = normalizeEnvironmentName(options.environment ?? process.env.AINS_ENVIRONMENT);
   const db = openDatabaseConnection(dbPath);
-  ensureOrchestrationSchema(db);
-  ensureGovernanceSchema(db);
+  try {
+    ensureOrchestrationSchema(db, { environment, now: options.now });
+    ensureGovernanceSchema(db);
+  } catch (error) {
+    try {
+      db.close();
+    } catch {
+      // Closing a partially initialized database is best effort.
+    }
+    throw error;
+  }
 
   const contracts = new ContractRegistry(assets.schemaDirs);
   const capabilities = new CapabilityRegistryCtor(contracts, assets.capabilityDirs);
@@ -199,7 +244,6 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
   );
   const heartbeatStore = createHeartbeatStore(db);
   const taskStats = createTaskStatsProvider(db);
-  const environment = options.environment ?? process.env.AINS_ENVIRONMENT ?? 'local';
   const policies = new RuntimePoliciesCtor({
     db,
     environment,
@@ -231,6 +275,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     identity: workerIdentity,
     releases,
     policies,
+    runtime,
   });
   const management = new PolicyManagementServiceCtor({
     db,
@@ -284,7 +329,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     if (!/^[a-z0-9-]+$/.test(pageId)) {
       throw badRequest('INVALID_PAGE_ID', 'pageId must be lowercase kebab-case');
     }
-    return ok(readPageSchema(pageId, assets.pageDirs));
+    return ok(readPageSchema(pageId, assets.pageDirs, assets.pageValidationOptionsForPage(pageId)));
   });
 
   const registerGovernanceRoutes = governanceEntry.registerGovernanceRoutes as GovernanceRoutesRegistrar;
@@ -354,9 +399,48 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     }
   }
 
+  let janitorTimer: ReturnType<typeof setInterval> | undefined;
+  let janitorStopped = false;
+  let appClosed = false;
+  const stopJanitor = () => {
+    janitorStopped = true;
+    if (janitorTimer !== undefined) {
+      clearInterval(janitorTimer);
+      janitorTimer = undefined;
+    }
+  };
+  const sweepIntervalMs = normalizeSweepIntervalMs(options.sweepIntervalMs);
+  if (sweepIntervalMs > 0) {
+    janitorTimer = setInterval(() => {
+      if (janitorStopped) return;
+      try {
+        runtime.sweepTimeouts();
+      } catch (error) {
+        console.warn(
+          `[AINS] background timeout sweep failed (${sanitizedSweepFailureCode(error)})`,
+        );
+      }
+    }, sweepIntervalMs);
+    janitorTimer.unref?.();
+  }
+
   app.addHook('onClose', async () => {
+    stopJanitor();
+    appClosed = true;
     db.close();
   });
+
+  let closePromise: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    stopJanitor();
+    if (!appClosed) {
+      closePromise ??= app.close().finally(() => {
+        closePromise = undefined;
+      });
+      return closePromise;
+    }
+    return Promise.resolve();
+  };
 
   return {
     app,
@@ -372,5 +456,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     sessions,
     policies,
     management,
+    environment,
+    close,
   };
 }

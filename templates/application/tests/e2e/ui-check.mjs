@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { isSafeLocalWriteTarget, runRecordChecks } from './record-check.mjs';
 
 const executablePath = [
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
@@ -21,6 +22,8 @@ if (!executablePath) {
 }
 
 const baseUrl = process.env.DEMO_URL ?? 'http://127.0.0.1:8787';
+const localTestUrl = process.env.AINS_UI_LOCAL_URL;
+const localWritesAllowed = isSafeLocalWriteTarget(baseUrl, localTestUrl, process.env.E2E_PORT);
 const artifactDir = path.resolve(process.env.UI_ARTIFACT_DIR ?? 'artifacts');
 fs.mkdirSync(artifactDir, { recursive: true });
 
@@ -224,28 +227,38 @@ try {
     consoleMessages.some((message) => message.type === 'error');
   if (failed) process.exitCode = 1;
 
+  await runRecordChecks({ page, baseUrl, artifactDir, localTestUrl, expectedPort: process.env.E2E_PORT });
   if (process.env.AINS_VERIFY_CUSTOMER === '1') {
-    await page.getByRole('button', { name: '客户管理', exact: true }).click();
-    const panel = page.getByRole('region', { name: '客户管理' });
-    const button = (name) => panel.getByRole('button', { name, exact: true });
-    await button('新增').click();
-    await panel.getByLabel('名称').fill('青山');
-    await panel.getByLabel('状态').selectOption('启用');
-    await panel.getByLabel('城市').fill('上海');
-    await button('保存').click();
-    await panel.getByRole('cell', { name: '上海' }).waitFor();
-    await page.reload();
-    await button('编辑').click();
-    await panel.getByLabel('城市').fill('苏州');
-    await button('保存').click();
-    await panel.getByRole('cell', { name: '苏州' }).waitFor();
-    await panel.getByLabel('搜索记录').fill('苏州');
-    await button('查询').click();
-    await button('删除').click();
-    await button('确认删除').click();
-    await panel.getByText('没有匹配记录').waitFor();
-    if (pageErrors.length) throw new Error(pageErrors.join('\n'));
-    console.log('CUSTOMER_UI_PASS');
+    if (!localWritesAllowed) {
+      console.log('CUSTOMER_UI_SKIPPED_UNSAFE_TARGET');
+    } else {
+      await page.getByRole('button', { name: '客户管理', exact: true }).click();
+      const panel = page.getByRole('region', { name: '客户管理' });
+      const button = (name) => panel.getByRole('button', { name, exact: true });
+      await button('新增').click();
+      await panel.getByLabel('名称').fill('青山');
+      await panel.getByLabel('状态').selectOption('启用');
+      await panel.getByLabel('城市').fill('上海');
+      await button('保存').click();
+      await panel.getByRole('cell', { name: '上海' }).waitFor();
+      await page.reload();
+      await button('编辑').click();
+      await panel.getByLabel('城市').fill('苏州');
+      await button('保存').click();
+      await panel.getByRole('cell', { name: '苏州' }).waitFor();
+      await panel.getByLabel('搜索记录').fill('苏州');
+      await button('查询').click();
+      await button('删除').click();
+      await button('确认删除').click();
+      await panel.getByText('没有匹配记录').waitFor();
+      if (pageErrors.length) throw new Error(pageErrors.join('\n'));
+      console.log('CUSTOMER_UI_PASS');
+    }
+  }
+
+  if (pageErrors.length) throw new Error(pageErrors.join('\n'));
+  if (consoleMessages.some((message) => message.type === 'error')) {
+    throw new Error(JSON.stringify({ pageErrors, consoleMessages }));
   }
 } catch (error) {
   failure = error instanceof Error ? error.stack ?? error.message : String(error);

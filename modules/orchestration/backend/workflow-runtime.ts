@@ -22,6 +22,7 @@ import {
 } from '../../../foundation/runtime/contracts/digest.js';
 import type { DatabaseConnection } from '../../../foundation/runtime/server/database.js';
 import { runInTransaction } from '../../../foundation/runtime/server/database.js';
+import { assertDatabaseEnvironment } from '../database/schema.js';
 import type { TaskReportV2 } from '../../../.ains/generated/modules/orchestration/contracts/task-report/v2.js';
 import {
   evaluateCapabilityEligibility,
@@ -174,6 +175,20 @@ function digest(value: unknown): string {
   return createHash('sha256').update(stableJson(value)).digest('hex');
 }
 
+const DEFAULT_SWEEP_BATCH_SIZE = 100;
+
+function normalizeSweepBatchSize(value: unknown): number {
+  if (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= 1000
+  ) {
+    return value;
+  }
+  return DEFAULT_SWEEP_BATCH_SIZE;
+}
+
 function mapProcess(row: ProcessRow): ProcessRecord {
   return {
     id: row.id,
@@ -277,7 +292,11 @@ export class WorkflowRuntime {
     const envQueueWait = Number(process.env.AINS_QUEUE_WAIT_MS ?? 300_000);
     const queueWait = options.queueWaitMs ?? (Number.isFinite(envQueueWait) && envQueueWait > 0 ? envQueueWait : 300_000);
     this.queueWaitMs = Math.max(1, queueWait);
-    this.environment = options.environment ?? process.env.AINS_ENVIRONMENT ?? 'local';
+    this.environment = assertDatabaseEnvironment(
+      this.db,
+      options.environment ?? process.env.AINS_ENVIRONMENT ?? 'local',
+      { now: this.now },
+    );
     this.policies = options.policies;
   }
 
@@ -798,9 +817,8 @@ export class WorkflowRuntime {
     }
     // Validate the whole declaration before touching heartbeats, sweeps or tasks.
     const selectors = validateLegacyTaskTypes(params.taskTypes, this.capabilities);
-    this.sweepTimeouts();
-
     const { tenantId, appId } = params.context;
+    this.sweepTimeouts({ tenantId, appId });
     const nowIso = this.timestamp();
 
     return runInTransaction(this.db, () => {
@@ -817,6 +835,7 @@ export class WorkflowRuntime {
                   p.workflow_version AS workflow_version, p.resolved_json AS resolved_json
            FROM tasks t JOIN processes p ON p.id = t.process_id
            WHERE t.tenant_id = ? AND t.app_id = ? AND t.state = 'QUEUED'
+             AND t.capability_key IS NULL
              AND t.available_at <= ?
              AND (t.queue_deadline_at IS NULL OR t.queue_deadline_at > ?)
            ORDER BY t.available_at ASC, t.created_at ASC, t.id ASC`,
@@ -833,6 +852,7 @@ export class WorkflowRuntime {
       // Skip queue heads whose exact version, contract digest or legacy shape
       // does not match this declaration.
       const row = candidates.find((candidate) => {
+        if (candidate.capability_key !== null) return false;
         if (!selectors.some((selector) => this.selectorMatches(candidate, selector))) {
           return false;
         }
@@ -953,17 +973,17 @@ export class WorkflowRuntime {
   reportTask(taskId: string, report: TaskReport, ctx: WorkflowContext): ReportResult {
     assertTenantContext(ctx);
     this.contracts.assertValid('task-report', report, 'task report');
-    this.sweepTimeouts();
+    this.sweepTimeouts({ tenantId: ctx.tenantId, appId: ctx.appId });
 
     let contractViolation: { failures: unknown; message: string } | null = null;
     let cancelledSettlement: ReportResult | null = null;
 
     const result = runInTransaction(this.db, () => {
       const task = this.assertOwned(this.getTaskRow(taskId), ctx, 'task');
-      if (task.session_id) {
+      if (task.session_id || task.capability_key !== null) {
         throw conflict(
           'SESSION_BOUND_TASK',
-          'Task lease is bound to a worker session; use POST /api/v2/tasks/{taskId}/report',
+          'Task lease is bound to a worker session or capability; use POST /api/v2/tasks/{taskId}/report',
         );
       }
       const process = this.getProcessRow(task.process_id)!;
@@ -988,7 +1008,13 @@ export class WorkflowRuntime {
         });
       }
 
-      const at = this.timestamp();
+      const nowDate = this.now();
+      if (task.deadline_at && nowDate.getTime() >= Date.parse(task.deadline_at)) {
+        throw conflict('LEASE_EXPIRED', 'task lease expired before the report arrived', {
+          deadlineAt: task.deadline_at,
+        });
+      }
+      const at = nowDate.toISOString();
       if (process.state === 'CANCELLED' || task.cancel_requested_at) {
         this.chargeReservation(task, report.usage ?? null);
         this.db
@@ -1192,7 +1218,7 @@ export class WorkflowRuntime {
   reportTaskV2(taskId: string, report: TaskReportV2, ctx: WorkflowContext): ReportResult {
     assertTenantContext(ctx);
     this.contracts.assertValid('task-report.v2', report, 'task report');
-    this.sweepTimeouts();
+    this.sweepTimeouts({ tenantId: ctx.tenantId, appId: ctx.appId });
 
     let contractViolation: { failures: unknown; message: string } | null = null;
 
@@ -1578,208 +1604,394 @@ export class WorkflowRuntime {
     this.failProcess(process, error, at);
   }
 
-  sweepTimeouts(): void {
+  sweepTimeouts(
+    scope?: { tenantId: string; appId: string },
+    options: { batchSize?: number } = {},
+  ): void {
+    const batchSize = normalizeSweepBatchSize(options.batchSize);
     const nowDate = this.now();
     const nowMs = nowDate.getTime();
     const nowIso = nowDate.toISOString();
-    const expired = this.db
-      .prepare(
-        `SELECT id FROM tasks WHERE state = 'LEASED' AND deadline_at IS NOT NULL AND deadline_at <= ?`,
-      )
-      .all(nowIso) as Array<{ id: string }>;
+    let leasedCursor: { deadlineAt: string; id: string } | undefined;
+    let queuedCursor: { queueDeadlineAt: string; id: string } | undefined;
+    let leasedDone = false;
+    let queuedDone = false;
 
-    for (const item of expired) {
+    while (!leasedDone || !queuedDone) {
+      const leased = leasedDone
+        ? []
+        : this.selectExpiredLeased(scope, nowIso, batchSize, leasedCursor);
+      const queued = queuedDone
+        ? []
+        : this.selectExpiredQueued(scope, nowIso, batchSize, queuedCursor);
+
+      if (leased.length === 0) {
+        leasedDone = true;
+      } else {
+        const last = leased[leased.length - 1]!;
+        leasedCursor = { deadlineAt: last.deadline_at, id: last.id };
+        if (leased.length < batchSize) leasedDone = true;
+      }
+      if (queued.length === 0) {
+        queuedDone = true;
+      } else {
+        const last = queued[queued.length - 1]!;
+        queuedCursor = { queueDeadlineAt: last.queue_deadline_at, id: last.id };
+        if (queued.length < batchSize) queuedDone = true;
+      }
+      if (leased.length === 0 && queued.length === 0) break;
+
       runInTransaction(this.db, () => {
-        const task = this.getTaskRow(item.id);
-        if (!task || task.state !== 'LEASED') return;
-        const process = this.getProcessRow(task.process_id);
-        if (!process) return;
-        const pin = capabilityPinFor(process, task.step_id);
-
-        if (process.state === 'CANCELLED' || task.cancel_requested_at) {
-          if (pin?.contract.effects.kind === 'EXTERNAL_WRITE') {
-            const error: TaskError = {
-              code: 'OUTCOME_UNKNOWN',
-              message: `cancelled external write ${pin.ref} outcome unknown`,
-              retryable: false,
-            };
-            const items = this.createReconciliationItems(
-              task,
-              process,
-              {
-                reason: 'CANCELLED_DURING_EXECUTION',
-                capabilityRef: pin.ref,
-                effects: pin.contract.effects,
-              },
-              nowIso,
-            );
-            this.db
-              .prepare(
-                `UPDATE tasks SET state = 'CANCELLED', error_json = ?, updated_at = ? WHERE id = ?`,
-              )
-              .run(stableJson(error), nowIso, task.id);
-            this.addEvent(
-              process.id,
-              { tenantId: process.tenant_id, appId: process.app_id },
-              'task.cancelled',
-              {
-                taskId: task.id,
-                stepId: task.step_id,
-                attempt: task.attempt,
-                operationId: task.operation_id,
-                outcome: 'OUTCOME_UNKNOWN',
-                reconciliationItemIds: items,
-              },
-              nowIso,
-            );
-          } else {
-            this.chargeReservation(task, null);
-            this.db
-              .prepare(
-                `UPDATE tasks SET state = 'CANCELLED', reserved_tokens = 0, updated_at = ?
-                 WHERE id = ?`,
-              )
-              .run(nowIso, task.id);
-            this.addEvent(
-              process.id,
-              { tenantId: process.tenant_id, appId: process.app_id },
-              'task.cancelled',
-              {
-                taskId: task.id,
-                stepId: task.step_id,
-                attempt: task.attempt,
-                operationId: task.operation_id,
-              },
-              nowIso,
-            );
-          }
-          return;
+        for (const item of leased) {
+          this.processExpiredLeasedTask(item.id, nowIso, scope);
         }
-
-        if (process.state !== 'RUNNING') return;
-        if (pin?.contract.effects.kind === 'EXTERNAL_WRITE') {
-          const error: TaskError = {
-            code: 'OUTCOME_UNKNOWN',
-            message: `external write ${pin.ref} outcome unknown after ${task.timeout_ms}ms timeout`,
-            retryable: false,
-          };
-          const items = this.createReconciliationItems(
-            task,
-            process,
-            {
-              reason: 'EXECUTION_TIMEOUT',
-              capabilityRef: pin.ref,
-              effects: pin.contract.effects,
-            },
-            nowIso,
-          );
-          this.db
-            .prepare(
-              `UPDATE tasks SET state = 'TIMED_OUT', error_json = ?, updated_at = ?
-               WHERE id = ?`,
-            )
-            .run(stableJson(error), nowIso, task.id);
-          this.addEvent(
-            process.id,
-            { tenantId: process.tenant_id, appId: process.app_id },
-            'task.timed_out',
-            {
-              taskId: task.id,
-              stepId: task.step_id,
-              taskType: task.task_type,
-              attempt: task.attempt,
-              operationId: task.operation_id,
-              error,
-              reconciliationItemIds: items,
-            },
-            nowIso,
-          );
-          this.failProcess(process, error, nowIso);
-          return;
+        for (const item of queued) {
+          this.processExpiredQueuedTask(item.id, nowMs, nowIso, scope);
         }
-
-        const definition = JSON.parse(process.definition_json) as WorkflowDefinition;
-        const step = this.stepFor(definition, task.step_id);
-        const error: TaskError = {
-          code: 'TASK_TIMEOUT',
-          message: `task exceeded ${task.timeout_ms}ms timeout`,
-          retryable: true,
-        };
-        this.chargeReservation(task, null);
-        this.failTask(task, process, step, error, { timedOut: true }, nowIso);
-      });
-    }
-
-    const expiredQueued = this.db
-      .prepare(
-        `SELECT id FROM tasks
-         WHERE state = 'QUEUED' AND queue_deadline_at IS NOT NULL AND queue_deadline_at <= ?`,
-      )
-      .all(nowIso) as Array<{ id: string }>;
-    for (const item of expiredQueued) {
-      runInTransaction(this.db, () => {
-        const task = this.getTaskRow(item.id);
-        if (!task || task.state !== 'QUEUED') return;
-        if (!task.queue_deadline_at || task.queue_deadline_at > nowIso) return;
-        const process = this.getProcessRow(task.process_id);
-        if (!process || process.state !== 'RUNNING') return;
-        const pin = capabilityPinFor(process, task.step_id);
-        const ref =
-          task.capability_key && task.capability_version !== null
-            ? `${task.capability_key}@${task.capability_version}`
-            : pin?.ref ?? null;
-        const diagnosis = ref
-          ? this.diagnoseCapabilityRow(ref, task.tenant_id, task.app_id, nowMs, nowIso)
-          : {
-              ref: null,
-              observedAt: nowIso,
-              dispatchable: false,
-              reason: 'LEGACY_TASK',
-              candidates: 0,
-              ready: 0,
-              availableSlots: 0,
-              excluded: [],
-            };
-        const error: TaskError = {
-          code: 'QUEUE_WAIT_EXCEEDED',
-          message: `task waited past queue deadline ${task.queue_deadline_at}`,
-          retryable: false,
-        };
-        this.chargeReservation(task, { modelTokens: 0 });
-        this.db
-          .prepare(
-            `UPDATE tasks
-             SET state = 'TIMED_OUT', error_json = ?, reserved_tokens = 0,
-                 last_diagnosis_json = ?, updated_at = ?
-             WHERE id = ? AND state = 'QUEUED'`,
-          )
-          .run(
-            stableJson(error),
-            stableJson({ ...diagnosis, lastBlockedAt: nowIso }),
-            nowIso,
-            task.id,
-          );
-        this.addEvent(
-          process.id,
-          { tenantId: process.tenant_id, appId: process.app_id },
-          'task.queue_wait_exceeded',
-          {
-            taskId: task.id,
-            stepId: task.step_id,
-            taskType: task.task_type,
-            attempt: task.attempt,
-            operationId: task.operation_id,
-            queueDeadlineAt: task.queue_deadline_at,
-            error,
-            lastDiagnosis: diagnosis,
-          },
-          nowIso,
-        );
-        this.failProcess(process, error, nowIso);
       });
     }
   }
 
+  private selectExpiredLeased(
+    scope: { tenantId: string; appId: string } | undefined,
+    nowIso: string,
+    batchSize: number,
+    cursor: { deadlineAt: string; id: string } | undefined,
+  ): Array<{ id: string; deadline_at: string }> {
+    if (scope) {
+      if (cursor) {
+        return this.db
+          .prepare(
+            `SELECT id, deadline_at FROM tasks INDEXED BY idx_tasks_scope_leased_deadline
+             WHERE tenant_id = ? AND app_id = ? AND state = 'LEASED'
+               AND deadline_at IS NOT NULL AND deadline_at <= ?
+               AND (deadline_at > ? OR (deadline_at = ? AND id > ?))
+             ORDER BY deadline_at ASC, id ASC LIMIT ?`,
+          )
+          .all(
+            scope.tenantId,
+            scope.appId,
+            nowIso,
+            cursor.deadlineAt,
+            cursor.deadlineAt,
+            cursor.id,
+            batchSize,
+          ) as Array<{ id: string; deadline_at: string }>;
+      }
+      return this.db
+        .prepare(
+          `SELECT id, deadline_at FROM tasks INDEXED BY idx_tasks_scope_leased_deadline
+           WHERE tenant_id = ? AND app_id = ? AND state = 'LEASED'
+             AND deadline_at IS NOT NULL AND deadline_at <= ?
+           ORDER BY deadline_at ASC, id ASC LIMIT ?`,
+        )
+        .all(scope.tenantId, scope.appId, nowIso, batchSize) as Array<{
+        id: string;
+        deadline_at: string;
+      }>;
+    }
+    if (cursor) {
+      return this.db
+        .prepare(
+          `SELECT id, deadline_at FROM tasks INDEXED BY idx_tasks_leased_deadline
+           WHERE state = 'LEASED' AND deadline_at IS NOT NULL AND deadline_at <= ?
+             AND (deadline_at > ? OR (deadline_at = ? AND id > ?))
+           ORDER BY deadline_at ASC, id ASC LIMIT ?`,
+        )
+        .all(
+          nowIso,
+          cursor.deadlineAt,
+          cursor.deadlineAt,
+          cursor.id,
+          batchSize,
+        ) as Array<{ id: string; deadline_at: string }>;
+    }
+    return this.db
+      .prepare(
+        `SELECT id, deadline_at FROM tasks INDEXED BY idx_tasks_leased_deadline
+         WHERE state = 'LEASED' AND deadline_at IS NOT NULL AND deadline_at <= ?
+         ORDER BY deadline_at ASC, id ASC LIMIT ?`,
+      )
+      .all(nowIso, batchSize) as Array<{ id: string; deadline_at: string }>;
+  }
+
+  private selectExpiredQueued(
+    scope: { tenantId: string; appId: string } | undefined,
+    nowIso: string,
+    batchSize: number,
+    cursor: { queueDeadlineAt: string; id: string } | undefined,
+  ): Array<{ id: string; queue_deadline_at: string }> {
+    if (scope) {
+      if (cursor) {
+        return this.db
+          .prepare(
+            `SELECT id, queue_deadline_at FROM tasks INDEXED BY idx_tasks_scope_queued_deadline
+             WHERE tenant_id = ? AND app_id = ? AND state = 'QUEUED'
+               AND queue_deadline_at IS NOT NULL AND queue_deadline_at <= ?
+               AND (queue_deadline_at > ? OR (queue_deadline_at = ? AND id > ?))
+             ORDER BY queue_deadline_at ASC, id ASC LIMIT ?`,
+          )
+          .all(
+            scope.tenantId,
+            scope.appId,
+            nowIso,
+            cursor.queueDeadlineAt,
+            cursor.queueDeadlineAt,
+            cursor.id,
+            batchSize,
+          ) as Array<{ id: string; queue_deadline_at: string }>;
+      }
+      return this.db
+        .prepare(
+          `SELECT id, queue_deadline_at FROM tasks INDEXED BY idx_tasks_scope_queued_deadline
+           WHERE tenant_id = ? AND app_id = ? AND state = 'QUEUED'
+             AND queue_deadline_at IS NOT NULL AND queue_deadline_at <= ?
+           ORDER BY queue_deadline_at ASC, id ASC LIMIT ?`,
+        )
+        .all(scope.tenantId, scope.appId, nowIso, batchSize) as Array<{
+        id: string;
+        queue_deadline_at: string;
+      }>;
+    }
+    if (cursor) {
+      return this.db
+        .prepare(
+          `SELECT id, queue_deadline_at FROM tasks INDEXED BY idx_tasks_queued_deadline
+           WHERE state = 'QUEUED' AND queue_deadline_at IS NOT NULL AND queue_deadline_at <= ?
+             AND (queue_deadline_at > ? OR (queue_deadline_at = ? AND id > ?))
+           ORDER BY queue_deadline_at ASC, id ASC LIMIT ?`,
+        )
+        .all(
+          nowIso,
+          cursor.queueDeadlineAt,
+          cursor.queueDeadlineAt,
+          cursor.id,
+          batchSize,
+        ) as Array<{ id: string; queue_deadline_at: string }>;
+    }
+    return this.db
+      .prepare(
+        `SELECT id, queue_deadline_at FROM tasks INDEXED BY idx_tasks_queued_deadline
+         WHERE state = 'QUEUED' AND queue_deadline_at IS NOT NULL AND queue_deadline_at <= ?
+         ORDER BY queue_deadline_at ASC, id ASC LIMIT ?`,
+      )
+      .all(nowIso, batchSize) as Array<{ id: string; queue_deadline_at: string }>;
+  }
+
+  private processExpiredLeasedTask(
+    taskId: string,
+    nowIso: string,
+    scope: { tenantId: string; appId: string } | undefined,
+  ): void {
+    const task = this.getTaskRow(taskId);
+    if (!task || task.state !== 'LEASED') return;
+    if (
+      scope &&
+      (task.tenant_id !== scope.tenantId || task.app_id !== scope.appId)
+    ) {
+      return;
+    }
+    if (!task.deadline_at || task.deadline_at > nowIso) return;
+    const process = this.getProcessRow(task.process_id);
+    if (!process) return;
+    if (
+      scope &&
+      (process.tenant_id !== scope.tenantId || process.app_id !== scope.appId)
+    ) {
+      return;
+    }
+    const pin = capabilityPinFor(process, task.step_id);
+
+    if (process.state === 'CANCELLED' || task.cancel_requested_at) {
+      if (pin?.contract.effects.kind === 'EXTERNAL_WRITE') {
+        const error: TaskError = {
+          code: 'OUTCOME_UNKNOWN',
+          message: `cancelled external write ${pin.ref} outcome unknown`,
+          retryable: false,
+        };
+        const items = this.createReconciliationItems(
+          task,
+          process,
+          {
+            reason: 'CANCELLED_DURING_EXECUTION',
+            capabilityRef: pin.ref,
+            effects: pin.contract.effects,
+          },
+          nowIso,
+        );
+        this.db
+          .prepare(
+            `UPDATE tasks SET state = 'CANCELLED', error_json = ?, updated_at = ? WHERE id = ?`,
+          )
+          .run(stableJson(error), nowIso, task.id);
+        this.addEvent(
+          process.id,
+          { tenantId: process.tenant_id, appId: process.app_id },
+          'task.cancelled',
+          {
+            taskId: task.id,
+            stepId: task.step_id,
+            attempt: task.attempt,
+            operationId: task.operation_id,
+            outcome: 'OUTCOME_UNKNOWN',
+            reconciliationItemIds: items,
+          },
+          nowIso,
+        );
+      } else {
+        this.chargeReservation(task, null);
+        this.db
+          .prepare(
+            `UPDATE tasks SET state = 'CANCELLED', reserved_tokens = 0, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(nowIso, task.id);
+        this.addEvent(
+          process.id,
+          { tenantId: process.tenant_id, appId: process.app_id },
+          'task.cancelled',
+          {
+            taskId: task.id,
+            stepId: task.step_id,
+            attempt: task.attempt,
+            operationId: task.operation_id,
+          },
+          nowIso,
+        );
+      }
+      return;
+    }
+
+    if (process.state !== 'RUNNING') return;
+    if (pin?.contract.effects.kind === 'EXTERNAL_WRITE') {
+      const error: TaskError = {
+        code: 'OUTCOME_UNKNOWN',
+        message: `external write ${pin.ref} outcome unknown after ${task.timeout_ms}ms timeout`,
+        retryable: false,
+      };
+      const items = this.createReconciliationItems(
+        task,
+        process,
+        {
+          reason: 'EXECUTION_TIMEOUT',
+          capabilityRef: pin.ref,
+          effects: pin.contract.effects,
+        },
+        nowIso,
+      );
+      this.db
+        .prepare(
+          `UPDATE tasks SET state = 'TIMED_OUT', error_json = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(stableJson(error), nowIso, task.id);
+      this.addEvent(
+        process.id,
+        { tenantId: process.tenant_id, appId: process.app_id },
+        'task.timed_out',
+        {
+          taskId: task.id,
+          stepId: task.step_id,
+          taskType: task.task_type,
+          attempt: task.attempt,
+          operationId: task.operation_id,
+          error,
+          reconciliationItemIds: items,
+        },
+        nowIso,
+      );
+      this.failProcess(process, error, nowIso);
+      return;
+    }
+
+    const definition = JSON.parse(process.definition_json) as WorkflowDefinition;
+    const step = this.stepFor(definition, task.step_id);
+    const error: TaskError = {
+      code: 'TASK_TIMEOUT',
+      message: `task exceeded ${task.timeout_ms}ms timeout`,
+      retryable: true,
+    };
+    this.chargeReservation(task, null);
+    this.failTask(task, process, step, error, { timedOut: true }, nowIso);
+  }
+
+  private processExpiredQueuedTask(
+    taskId: string,
+    nowMs: number,
+    nowIso: string,
+    scope: { tenantId: string; appId: string } | undefined,
+  ): void {
+    const task = this.getTaskRow(taskId);
+    if (!task || task.state !== 'QUEUED') return;
+    if (
+      scope &&
+      (task.tenant_id !== scope.tenantId || task.app_id !== scope.appId)
+    ) {
+      return;
+    }
+    if (!task.queue_deadline_at || task.queue_deadline_at > nowIso) return;
+    const process = this.getProcessRow(task.process_id);
+    if (!process || process.state !== 'RUNNING') return;
+    if (
+      scope &&
+      (process.tenant_id !== scope.tenantId || process.app_id !== scope.appId)
+    ) {
+      return;
+    }
+    const pin = capabilityPinFor(process, task.step_id);
+    const ref =
+      task.capability_key && task.capability_version !== null
+        ? `${task.capability_key}@${task.capability_version}`
+        : pin?.ref ?? null;
+    const diagnosis = ref
+      ? this.diagnoseCapabilityRow(ref, task.tenant_id, task.app_id, nowMs, nowIso)
+      : {
+          ref: null,
+          observedAt: nowIso,
+          dispatchable: false,
+          reason: 'LEGACY_TASK',
+          candidates: 0,
+          ready: 0,
+          availableSlots: 0,
+          excluded: [],
+        };
+    const error: TaskError = {
+      code: 'QUEUE_WAIT_EXCEEDED',
+      message: `task waited past queue deadline ${task.queue_deadline_at}`,
+      retryable: false,
+    };
+    this.chargeReservation(task, { modelTokens: 0 });
+    this.db
+      .prepare(
+        `UPDATE tasks
+         SET state = 'TIMED_OUT', error_json = ?, reserved_tokens = 0,
+             last_diagnosis_json = ?, updated_at = ?
+         WHERE id = ? AND state = 'QUEUED'`,
+      )
+      .run(
+        stableJson(error),
+        stableJson({ ...diagnosis, lastBlockedAt: nowIso }),
+        nowIso,
+        task.id,
+      );
+    this.addEvent(
+      process.id,
+      { tenantId: process.tenant_id, appId: process.app_id },
+      'task.queue_wait_exceeded',
+      {
+        taskId: task.id,
+        stepId: task.step_id,
+        taskType: task.task_type,
+        attempt: task.attempt,
+        operationId: task.operation_id,
+        queueDeadlineAt: task.queue_deadline_at,
+        error,
+        lastDiagnosis: diagnosis,
+      },
+      nowIso,
+    );
+    this.failProcess(process, error, nowIso);
+  }
   private diagnoseCapabilityRow(
     ref: string,
     tenantId: string,
@@ -1865,6 +2077,21 @@ export class WorkflowRuntime {
     };
   }
 
+  private taskCapabilityEffect(
+    process: ProcessRow,
+    task: TaskRow,
+  ): { ref: string; effects: unknown } | null {
+    const pin = capabilityPinFor(process, task.step_id);
+    if (pin) return { ref: pin.ref, effects: pin.contract.effects };
+    if (task.capability_key && task.capability_version !== null) {
+      const ref = `${task.capability_key}@${task.capability_version}`;
+      if (this.capabilities.has(ref)) {
+        return { ref, effects: this.capabilities.getByRef(ref).effects };
+      }
+    }
+    return null;
+  }
+
   private createReconciliationItems(
     task: TaskRow,
     process: ProcessRow,
@@ -1872,7 +2099,19 @@ export class WorkflowRuntime {
     at: string,
   ): string[] {
     const itemIds: string[] = [];
+    const existingRows = this.db
+      .prepare(
+        `SELECT item_id, kind FROM reconciliation_items
+         WHERE task_id = ? AND attempt = ?`,
+      )
+      .all(task.id, task.attempt) as Array<{ item_id: string; kind: string }>;
+    const existingByKind = new Map(existingRows.map((row) => [row.kind, row.item_id]));
     const insert = (kind: string, reason: string, evidence: unknown) => {
+      const existingId = existingByKind.get(kind);
+      if (existingId) {
+        itemIds.push(existingId);
+        return;
+      }
       const itemId = `rec_${randomUUID()}`;
       this.db
         .prepare(
@@ -1923,7 +2162,7 @@ export class WorkflowRuntime {
     events: EventRecord[];
   } {
     assertTenantContext(ctx);
-    this.sweepTimeouts();
+    this.sweepTimeouts({ tenantId: ctx.tenantId, appId: ctx.appId });
     const process = this.assertOwned(this.getProcessRow(processId), ctx, 'process');
     const taskRows = this.db
       .prepare(
@@ -1945,13 +2184,13 @@ export class WorkflowRuntime {
 
   getProcessRecord(processId: string, ctx: WorkflowContext): ProcessRecord {
     assertTenantContext(ctx);
-    this.sweepTimeouts();
+    this.sweepTimeouts({ tenantId: ctx.tenantId, appId: ctx.appId });
     return mapProcess(this.assertOwned(this.getProcessRow(processId), ctx, 'process'));
   }
 
   listProcesses(ctx: WorkflowContext): ProcessRecord[] {
     assertTenantContext(ctx);
-    this.sweepTimeouts();
+    this.sweepTimeouts({ tenantId: ctx.tenantId, appId: ctx.appId });
     const rows = this.db
       .prepare(
         `SELECT * FROM processes WHERE tenant_id = ? AND app_id = ?
@@ -1979,9 +2218,16 @@ export class WorkflowRuntime {
     ];
   }
 
-  cancelProcess(processId: string, ctx: WorkflowContext, reason = 'cancelled by user'): ProcessRecord {
+  cancelProcess(
+    processId: string,
+    ctx: WorkflowContext,
+    reason = 'cancelled by user',
+    options: { sweep?: boolean } = {},
+  ): ProcessRecord {
     assertTenantContext(ctx);
-    this.sweepTimeouts();
+    if (options.sweep !== false) {
+      this.sweepTimeouts({ tenantId: ctx.tenantId, appId: ctx.appId });
+    }
     const at = this.timestamp();
     return runInTransaction(this.db, () => {
       const process = this.assertOwned(this.getProcessRow(processId), ctx, 'process');
@@ -2009,7 +2255,29 @@ export class WorkflowRuntime {
         .all(processId) as unknown as TaskRow[];
       let leasedPending = 0;
       for (const leased of leasedTasks) {
-        if (leased.session_id) {
+        const effect = this.taskCapabilityEffect(process, leased);
+        const externalWrite =
+          effect !== null &&
+          (effect.effects as { kind?: unknown } | null)?.kind === 'EXTERNAL_WRITE';
+        if (externalWrite) {
+          this.db
+            .prepare(
+              `UPDATE tasks SET cancel_requested_at = ?, updated_at = ?
+               WHERE id = ? AND state = 'LEASED' AND cancel_requested_at IS NULL`,
+            )
+            .run(at, at, leased.id);
+          this.createReconciliationItems(
+            leased,
+            process,
+            {
+              reason: 'CANCELLED_DURING_EXECUTION',
+              capabilityRef: effect.ref,
+              effects: effect.effects,
+            },
+            at,
+          );
+          leasedPending += 1;
+        } else if (leased.session_id) {
           this.db
             .prepare(
               `UPDATE tasks SET cancel_requested_at = ?, updated_at = ?

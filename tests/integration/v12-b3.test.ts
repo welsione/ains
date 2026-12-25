@@ -211,6 +211,7 @@ function fixture(
     capabilities,
     heartbeatStore,
     now: () => clock,
+    environment: 'test',
     defaultModelTokenBudget: 100_000,
   });
   const sessions = new WorkerSessionService({
@@ -590,11 +591,14 @@ test('A04 执行 60 秒、租约 90 秒期间持续心跳保持在线虽繁忙�
     context: scope,
     input: { orderId: 'ORDER-B3-A04', sourceUrl: 'https://example.com/orders/a04' },
   }).process;
-  const leased = h.runtime.pollTask({
-    workerId: 'replica-a',
-    taskTypes: ['crawler.fetch@1'],
-    context: scope,
+  const leasedPoll = await h.app.inject({
+    method: 'POST',
+    url: `/api/v2/worker-sessions/${registered.sessionId}/poll`,
+    headers: workerHeaders(),
+    payload: { requestId: 'b3-a04-poll', freeSlots: 1, refs: ['crawler.fetch@1'] },
   });
+  assert.equal(leasedPoll.statusCode, 200, leasedPoll.body);
+  const leased = leasedPoll.json().data.task;
   assert.ok(leased);
   assert.equal(leased.processId, started.id);
   const leaseDeadline = leased.deadlineAt;
@@ -755,11 +759,14 @@ test('A06 同副本重启换代：旧会话不能心跳或重新抢占，旧租�
     context: scope,
     input: { orderId: 'ORDER-B3-A06', sourceUrl: 'https://example.com/orders/a06' },
   });
-  const oldLease = h.runtime.pollTask({
-    workerId: 'replica-a',
-    taskTypes: ['crawler.fetch@1'],
-    context: scope,
+  const oldPoll = await h.app.inject({
+    method: 'POST',
+    url: `/api/v2/worker-sessions/${s1.sessionId}/poll`,
+    headers: workerHeaders(),
+    payload: { requestId: 'b3-a06-poll', freeSlots: 1, refs: ['crawler.fetch@1'] },
   });
+  assert.equal(oldPoll.statusCode, 200, oldPoll.body);
+  const oldLease = oldPoll.json().data.task;
   assert.ok(oldLease);
   const oldDeadline = oldLease.deadlineAt;
 

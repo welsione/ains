@@ -25,7 +25,7 @@ function expectedRevision(body: unknown): number {
 /** A small JSON record store for simple modules. Domain transactions belong in custom handlers. */
 export function recordRoutes<T extends object>(
   contract: string,
-  beforeSave?: (values: Readonly<T>) => void,
+  beforeSave?: (values: Readonly<T>) => void | Promise<void>,
 ): ServerContribution {
   return ({ id, app, db, contracts }) => {
     if (!contracts.has(contract)) throw new Error('Missing record contract: ' + contract);
@@ -42,9 +42,9 @@ export function recordRoutes<T extends object>(
       const ctx = contextFromRequest(request);
       return [ctx.tenantId, ctx.appId, id];
     }
-    function encode(value: unknown) {
+    async function encode(value: unknown): Promise<string> {
       contracts.assertValid(contract, value);
-      beforeSave?.(value as T);
+      await beforeSave?.(value as T);
       return JSON.stringify(value);
     }
     const select = db.prepare('SELECT id, revision, payload FROM ains_records WHERE ' + scope + ' AND id = ?');
@@ -68,8 +68,9 @@ export function recordRoutes<T extends object>(
     app.get(url + '/:id', async request => ok(requireRow([...keys(request), (request.params as { id: string }).id])));
     app.post(url, async (request, reply) => {
       const key = [...keys(request), randomUUID()];
+      const payload = await encode(request.body);
       db.prepare('INSERT INTO ains_records (tenant_id, app_id, module_id, id, payload) VALUES (?, ?, ?, ?, ?)')
-        .run(...key, encode(request.body));
+        .run(...key, payload);
       reply.code(201);
       return ok(requireRow(key));
     });
@@ -78,15 +79,22 @@ export function recordRoutes<T extends object>(
         const key = [...keys(request), (request.params as { id: string }).id];
         const revision = expectedRevision(request.body);
         const where = ' WHERE ' + scope + ' AND id = ? AND revision = ?';
-        const result = action === 'delete'
-          ? db.prepare('DELETE FROM ains_records' + where).run(...key, revision)
-          : db.prepare('UPDATE ains_records SET payload = ?, revision = revision + 1' + where)
-              .run(encode((request.body as { values: unknown }).values), ...key, revision);
+        if (action === 'delete') {
+          const result = db.prepare('DELETE FROM ains_records' + where).run(...key, revision);
+          if (!result.changes) {
+            requireRow(key);
+            throw conflict('STALE_RECORD', '记录已更新，请刷新后重试');
+          }
+          return ok({ deleted: true });
+        }
+        const payload = await encode((request.body as { values: unknown }).values);
+        const result = db.prepare('UPDATE ains_records SET payload = ?, revision = revision + 1' + where)
+          .run(payload, ...key, revision);
         if (!result.changes) {
           requireRow(key);
           throw conflict('STALE_RECORD', '记录已更新，请刷新后重试');
         }
-        return ok(action === 'delete' ? { deleted: true } : requireRow(key));
+        return ok(requireRow(key));
       });
     }
   };

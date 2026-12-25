@@ -359,8 +359,121 @@ function renderIndexFile(prefix, files) {
   return lines.join('\n');
 }
 
+// Standard record pages use the input model's x-ains.title as their only display title.
+// Keep legacy pages that repeat the same title, but report a conflict with both paths
+// when the page still carries a different schema.title, and ignore ordinary custom pages.
+function pageApiTargetsRecord(api, modelId) {
+  const base = '/api/records/' + modelId;
+  if (typeof api === 'string') {
+    const target = api.replace(/^(?:get|post|put|delete):/i, '').split('?')[0].replace(/\/+$/, '');
+    return target === base;
+  }
+  if (api && typeof api === 'object' && !Array.isArray(api) && typeof api.url === 'string') {
+    return pageApiTargetsRecord(api.url, modelId);
+  }
+  return false;
+}
+
+function isStandardRecordPage(raw, modelId) {
+  const pageSchema = raw?.schema;
+  if (!pageSchema || typeof pageSchema !== 'object') return false;
+  for (const marker of [pageSchema['x-ains'], raw['x-ains']]) {
+    if (marker && typeof marker === 'object' && marker.kind === 'record' && marker.id === modelId) return true;
+  }
+  const body = Array.isArray(pageSchema.body) ? pageSchema.body : [];
+  let hasTable2 = false;
+  let hasCrud = false;
+  const walk = node => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'table2' && pageApiTargetsRecord(node.api, modelId)) hasTable2 = true;
+    if (node.type === 'crud' && pageApiTargetsRecord(node.api, modelId)) hasCrud = true;
+    for (const child of Object.values(node)) walk(child);
+  };
+  walk(body);
+  return hasTable2 && hasCrud;
+}
+
+export function findStandardRecordTitleConflicts({ rootDir, modules }) {
+  const root = path.resolve(rootDir);
+  const conflicts = [];
+  for (const module of modules ?? []) {
+    const models = [];
+    for (const file of listFilesSorted(path.join(module.dir, 'contracts', 'schemas'), (name) => name.endsWith('.schema.json'))) {
+      let raw;
+      try {
+        raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch {
+        continue;
+      }
+      const info = raw && typeof raw === 'object' ? raw['x-ains'] : null;
+      if (!info || typeof info !== 'object' || typeof info.id !== 'string' || !info.id ||
+          typeof info.title !== 'string' || !info.title.trim()) continue;
+      models.push({
+        id: info.id,
+        title: info.title,
+        file: toPosix(path.relative(root, file)),
+      });
+    }
+    if (models.length === 0) continue;
+    for (const relative of ['frontend/pages', 'contracts/pages']) {
+      const dir = path.join(module.dir, relative);
+      for (const file of listFilesSorted(dir, (name) => /^(.+)\.page\.v(\d+)\.json$/.test(name))) {
+        let raw;
+        try {
+          raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        } catch {
+          continue;
+        }
+        if (!raw || typeof raw !== 'object' || typeof raw.pageId !== 'string') continue;
+        const pageSchema = raw.schema;
+        if (!pageSchema || typeof pageSchema !== 'object') continue;
+        const pageFile = toPosix(path.relative(root, file));
+        for (const model of models) {
+          if (raw.pageId !== model.id) continue;
+          if (!isStandardRecordPage(raw, model.id)) continue;
+          if (typeof pageSchema.title !== 'string' || !pageSchema.title.trim()) continue;
+          if (pageSchema.title === model.title) continue;
+          const suggestion = `删除 ${pageFile} 中的 schema.title（唯一显示标题来自 ${model.file} 的 x-ains.title），或将其改为 "${model.title}"，然后运行 pnpm generate:contracts`;
+          const message = `标准记录页标题冲突：${model.file} 的 x-ains.title 为 "${model.title}"，但 ${pageFile} 的 schema.title 为 "${pageSchema.title}"。${suggestion}`;
+          conflicts.push({
+            code: 'STANDARD_RECORD_TITLE_CONFLICT',
+            moduleId: module.id,
+            modelId: model.id,
+            schema: model.file,
+            page: pageFile,
+            modelTitle: model.title,
+            pageTitle: pageSchema.title,
+            suggestion,
+            message,
+          });
+        }
+      }
+    }
+  }
+  return conflicts;
+}
+
 export function renderContracts(options) {
   const { root, modules, schemas, capabilities, manifestInputs } = collectSources(options);
+  const titleConflicts = findStandardRecordTitleConflicts({ rootDir: root, modules });
+  if (titleConflicts.length > 0) {
+    const conflict = titleConflicts[0];
+    fail(conflict.code, conflict.message, {
+      moduleId: conflict.moduleId,
+      modelId: conflict.modelId,
+      files: [conflict.schema, conflict.page],
+      schema: conflict.schema,
+      page: conflict.page,
+      modelTitle: conflict.modelTitle,
+      pageTitle: conflict.pageTitle,
+      suggestion: conflict.suggestion,
+      conflicts: titleConflicts,
+    });
+  }
   const parsedSchemas = [];
   const parsedCapabilities = [];
   const outputMap = new Map();

@@ -847,26 +847,89 @@ pre {
   border: 1px solid var(--border);
   border-radius: 12px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .ains-records :is(header, footer, .search) { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ains-records header { justify-content: space-between; }
 .ains-records footer { justify-content: flex-end; margin-top: 18px; color: var(--muted); }
-.ains-records .search { margin: 20px 0; }
+.ains-records .search { margin: 20px 0; min-width: 0; }
 .ains-records :is(h2,h3) { margin: 0; }
 .ains-records :is(input,select,button) {
   border: 1px solid #ccd4df; background: white; border-radius: 7px; font: inherit;
   color: var(--text); padding: 8px 14px; min-height: 40px; min-width: 0;
 }
-.ains-records .search input { flex: 1; max-width: 340px; }
+.ains-records .search input { flex: 1; max-width: 340px; min-width: 0; }
 .ains-records button { cursor: pointer; }
 .ains-records button:enabled:hover { border-color: var(--accent); }
 .ains-records button:disabled { opacity: .5; cursor: default; }
 .ains-records .primary { background: var(--accent); color: white; border-color: var(--accent); }
-.ains-records :is(.danger,[role=alert]) { color: var(--danger); }
-.ains-records .grid-scroll { overflow: auto; }
+.ains-records .danger, .ains-records [role=alert] { color: var(--danger); }
+.ains-records .records-error {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 12px; border: 1px solid #fda29b; border-radius: 8px; background: var(--danger-soft);
+}
+.ains-records .grid-scroll { overflow: auto; max-width: 100%; }
 .ains-records table { width: 100%; border-collapse: collapse; }
 .ains-records :is(th,td) { padding: 12px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
 .ains-records th { background: var(--bg); }
-.ains-records dialog { border: none; border-radius: 14px; padding: 24px; width: min(420px,92vw); color: var(--text); }
+.ains-records .row-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ains-records dialog {
+  border: none; border-radius: 14px; padding: 24px;
+  width: min(420px, calc(100vw - 32px)); max-height: min(90vh, 720px);
+  overflow-y: auto; color: var(--text);
+}
 .ains-records dialog::backdrop { background: rgb(15 23 42 / 38%); }
-.ains-records label { display: grid; gap: 6px; margin: 16px 0; }
+.ains-records .record-field { display: grid; gap: 6px; margin: 16px 0; min-width: 0; }
+.ains-records .record-field label { display: block; margin: 0; }
+.ains-records .record-field :is(input,select) { width: 100%; }
+.ains-records :is(input,select,button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ains-records :is(input,select)[aria-invalid="true"] { border-color: var(--danger); background: var(--danger-soft); }
+.ains-records .field-error { margin: 0; color: var(--danger); font-size: 13px; line-height: 1.45; }
+.ains-records .form-error { margin: 14px 0 0; color: var(--danger); line-height: 1.5; overflow-wrap: anywhere; }
+.ains-records .conflict-action { margin-left: 8px; }
+.ains-records .record-review {
+  margin: 14px 0; padding: 12px; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 10px;
+}
+.ains-records .record-review-lead { margin: 0 0 8px; }
+.ains-records .record-review dl { margin: 0; display: grid; gap: 6px; }
+.ains-records .record-review-row {
+  display: grid; grid-template-columns: minmax(64px, auto) minmax(0, 1fr);
+  gap: 8px; align-items: baseline;
+}
+.ains-records .record-review dt { color: var(--muted); }
+.ains-records .record-review dd { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .ains-records { padding: 16px; }
+  .ains-records .search { margin: 14px 0; }
+  .ains-records .search input { max-width: none; }
+  .ains-records .grid-scroll { overflow: visible; }
+  .ains-records table, .ains-records tbody, .ains-records tr, .ains-records td { display: block; width: 100%; }
+  .ains-records thead {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+  .ains-records tbody { display: grid; gap: 12px; }
+  .ains-records tr {
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 6px 12px; background: var(--panel);
+  }
+  .ains-records td {
+    display: grid; grid-template-columns: minmax(64px, auto) minmax(0, 1fr);
+    gap: 10px; align-items: start; padding: 8px 0;
+    border-bottom: 1px dashed var(--border); white-space: normal; text-align: left;
+  }
+  .ains-records td::before { content: attr(data-label); color: var(--muted); }
+  .ains-records td:last-child { border-bottom: none; }
+  .ains-records .cell-value { display: block; min-width: 0; overflow-wrap: anywhere; text-align: right; }
+  .ains-records td.actions { display: block; padding-top: 10px; }
+  .ains-records td.actions::before { content: none; }
+  .ains-records .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ains-records .row-actions button { flex: 1 1 96px; min-height: 44px; }
+  .ains-records :is(input,select,button) { min-height: 44px; }
+  .ains-records footer { justify-content: flex-start; }
+  .ains-records dialog { padding: 20px; width: calc(100vw - 24px); }
+  .ains-records .record-review-row { grid-template-columns: minmax(56px, auto) minmax(0, 1fr); }
+  .ains-records dialog footer button { flex: 1 1 96px; }
+}

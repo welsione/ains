@@ -31,6 +31,11 @@ try {
   run(process.execPath, [path.join(repoRoot, 'foundation/development/generators/contracts-cli.mjs'), 'generate'], repoRoot);
   run(process.execPath, [path.join(repoRoot, 'foundation/development/generators/build.mjs'), 'local-kit'], repoRoot);
 
+  console.log('[scaffold-smoke] checking invalid Web entries and missing record pages');
+  report.webEntry = run(process.execPath, ['--import', 'tsx', '--test', 'tests/e2e/rd2-web-entry.ts'], repoRoot, {
+    ...process.env, AINS_LOCAL_KIT: path.join(repoRoot, 'dist/local-kit'),
+  }).trim();
+
   console.log(`[scaffold-smoke] generating ${target}`);
   run(
     process.execPath,
@@ -85,7 +90,7 @@ try {
   fs.appendFileSync(entry, '\n// hand-written extension\n');
   const modelFile = path.join(customerDir, 'contracts/schemas/customer-input.v1.schema.json');
   const model = JSON.parse(fs.readFileSync(modelFile, 'utf8'));
-  model.properties.city = { type: 'string', title: '城市' };
+  model.properties.city = { type: 'string', title: '城市', maxLength: 64 };
   fs.writeFileSync(modelFile, JSON.stringify(model, null, 2));
   assert.throws(() => run(pnpm, ['create:module', 'customer'], target), /模块已存在/);
   run(pnpm, ['test:module', 'customer'], target);
@@ -100,6 +105,8 @@ try {
   console.log('[scaffold-smoke] verifying generated app in browser');
   report.uiOutput = run(pnpm, ['test:ui'], target, { ...process.env, AINS_VERIFY_CUSTOMER: '1' }).slice(-1500);
   assert.match(report.uiOutput, /CUSTOMER_UI_PASS/);
+  assert.match(report.uiOutput, /RECORD_UI_PASS .*"moduleId":"customer"/);
+  report.recordsUX = run(process.execPath, ['tests/e2e/rd2-records-ux.mjs', target], repoRoot).trim();
   report.ui = 'passed';
   console.log('[scaffold-smoke] verifying independent app without examples');
   report.exampleConsole = run(process.execPath, [path.join(repoRoot, 'tests/e2e/console-check.mjs'), target, 'example'], repoRoot).trim();
@@ -108,10 +115,16 @@ try {
   assert.deepEqual(fs.readdirSync(path.join(blank, 'modules')), ['.gitkeep']);
   run(pnpm, ['install', '--frozen-lockfile', '--prefer-offline'], blank);
   run(pnpm, ['create:module', 'contacts', '--title', '联系人'], blank);
+  const contactsFile = path.join(blank, 'modules/contacts/contracts/schemas/contacts-input.v1.schema.json');
+  const contacts = JSON.parse(fs.readFileSync(contactsFile, 'utf8'));
+  contacts.properties.score = { type: 'integer', title: '评分' };
+  fs.writeFileSync(contactsFile, JSON.stringify(contacts, null, 2));
   const blankVerify = run(pnpm, ['verify'], blank);
   assert.match(blankVerify, /APP_API_PASS/);
   assert.match(blankVerify, /APP_UI_PASS/);
   assert.match(blankVerify, /contacts: CRUD/);
+  assert.match(blankVerify, /RECORD_UI_PASS .*"moduleId":"contacts"/);
+  report.numeric = run(process.execPath, ['tests/e2e/rd2-numeric.mjs', blank], repoRoot).trim();
   report.blankConsole = run(process.execPath, [path.join(repoRoot, 'tests/e2e/console-check.mjs'), blank, 'blank'], repoRoot).trim();
   report.noExamples = 'passed';
   fs.mkdirSync(reportDir, { recursive: true });

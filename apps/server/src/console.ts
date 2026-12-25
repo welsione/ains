@@ -1,11 +1,31 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { listenConsole, type ConsoleServerOptions } from '../../../foundation/console/backend/server.js';
+import {
+  listenConsole,
+  type ConsoleDevTools,
+  type ConsoleServerOptions,
+} from '../../../foundation/console/backend/server.js';
+import type {
+  DevCommandPreview,
+  DevCommandResult,
+  EngineeringCheckResult,
+} from '../../../foundation/console/contracts/adapters.js';
+import {
+  ConsoleCommandService,
+  assertDatabaseEnvironment,
+  normalizeDeploymentTimeoutMs,
+} from '../../../modules/orchestration/backend/public.js';
 import type {
   AttemptMetrics, ConsoleQueries, Metrics, MetricsQuery, MetricsResult, QueueMetrics,
   Snapshot, TaskQuery, WorkflowMetrics,
 } from '../../../foundation/console/contracts/snapshot.js';
-import { openDatabaseConnection, type DatabaseConnection } from '../../../foundation/runtime/server/database.js';
+import {
+  normalizeBusyTimeoutMs,
+  openDatabaseConnection,
+  type DatabaseConnection,
+} from '../../../foundation/runtime/server/database.js';
 import { buildServiceNodes, createHeartbeatStore } from '../../../modules/governance/backend/public.js';
 import {
   buildWorkflowManagement, createTaskStatsProvider, emptyMetricGroup, readActivity, readMetricFacts,
@@ -343,8 +363,174 @@ function snapshot(
   };
 }
 
+
+function engineeringChecksFor(root: RootApp): EngineeringCheckResult[] {
+  const items: EngineeringCheckResult[] = [];
+  const emptyModules = root.assets.modules
+    .filter((module) => !module.entries || Object.keys(module.entries).length === 0)
+    .map((module) => module.id);
+  items.push({
+    name: 'module-manifest',
+    status: emptyModules.length > 0 ? 'FAIL' : 'PASS',
+    summary:
+      emptyModules.length > 0
+        ? `有 ${emptyModules.length} 个模块缺少入口`
+        : `${root.assets.modules.length} 个模块入口完整`,
+    ...(emptyModules.length > 0 ? { details: { modules: emptyModules } } : {}),
+  });
+  const missing: string[] = [];
+  let references = 0;
+  for (const definition of root.registry.list()) {
+    for (const step of definition.steps) {
+      if (!('use' in step)) continue;
+      references += 1;
+      if (!root.capabilities.has(step.use)) {
+        missing.push(`${definition.id}@${definition.version}/${step.id} -> ${step.use}`);
+      }
+    }
+  }
+  items.push({
+    name: 'capability-references',
+    status: missing.length > 0 ? 'FAIL' : 'PASS',
+    summary:
+      missing.length > 0
+        ? `${missing.length} 个流程步骤引用了未注册的能力版本`
+        : `${references} 个能力步骤都能解析到已注册版本`,
+    ...(missing.length > 0 ? { details: { missing } } : {}),
+  });
+  const capabilities = root.capabilities.list().length;
+  items.push({
+    name: 'capability-catalog',
+    status: capabilities > 0 ? 'PASS' : 'WARN',
+    summary:
+      capabilities > 0
+        ? `${capabilities} 个能力版本可检索`
+        : '应用尚未声明能力（空白工程属预期）',
+  });
+  return items;
+}
+
+function moduleCliPath(rootDir: string): string {
+  const candidates = [
+    path.join(rootDir, 'foundation/development/generators/module-cli.mjs'),
+    path.join(rootDir, 'vendor/ains/foundation/development/generators/module-cli.mjs'),
+  ];
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!found) throw new Error('module generator is unavailable');
+  return found;
+}
+
+function extractBalancedJsonObject(
+  text: string,
+  start: number,
+): { raw: string; end: number } | undefined {
+  if (text[start] !== '{') return undefined;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === '\\') {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+    } else if (char === '{') {
+      depth += 1;
+    } else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return { raw: text.slice(start, index + 1), end: index };
+      if (depth < 0) return undefined;
+    }
+  }
+  return undefined;
+}
+
+function isModulePlanOutput(value: unknown): value is { moduleId: string; files: string[] } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.moduleId === 'string' &&
+    record.moduleId.trim().length > 0 &&
+    Array.isArray(record.files) &&
+    record.files.every((item) => typeof item === 'string')
+  );
+}
+
+function parseModulePlanOutput(stdout: string): { moduleId: string; files: string[] } {
+  const trimmed = stdout.trim();
+  if (!trimmed) throw new Error('module plan output is empty');
+  let matched: { moduleId: string; files: string[] } | undefined;
+  let cursor = 0;
+  while (cursor < trimmed.length) {
+    const start = trimmed.indexOf('{', cursor);
+    if (start === -1) break;
+    const candidate = extractBalancedJsonObject(trimmed, start);
+    if (!candidate) {
+      cursor = start + 1;
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(candidate.raw);
+    } catch {
+      cursor = start + 1;
+      continue;
+    }
+    if (isModulePlanOutput(parsed)) matched = parsed;
+    cursor = candidate.end + 1;
+  }
+  if (matched) return matched;
+  throw new Error('module plan output does not contain a valid module plan');
+}
+
+function devToolsFor(root: RootApp): ConsoleDevTools {
+  const rootDir = root.assets.rootDir;
+  const plan = (moduleId: string): string[] => {
+    const cli = moduleCliPath(rootDir);
+    const result = spawnSync(process.execPath, [cli, 'plan', moduleId], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    if (result.status !== 0) throw new Error('module plan failed');
+    const parsed = parseModulePlanOutput(result.stdout);
+    return parsed.files;
+  };
+  return {
+    enabled: true,
+    sourceWrite: true,
+    planCreateModule(moduleId) {
+      return plan(moduleId);
+    },
+    createModule(moduleId, title) {
+      const cli = moduleCliPath(rootDir);
+      const files = plan(moduleId);
+      const argv = [cli, 'create', moduleId, ...(title ? ['--title', title] : [])];
+      const result = spawnSync(process.execPath, argv, {
+        cwd: rootDir,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      return {
+        created: result.status === 0,
+        files: result.status === 0 ? files : [],
+        message: result.status === 0 ? '模块已创建并重新生成契约' : '模块创建失败',
+      };
+    },
+  };
+}
+
 export interface ConsoleOptions extends Omit<ConsoleServerOptions, 'onClose' | 'storage'> {
   dbTimeoutMs?: number;
+  deploymentTimeoutMs?: number;
 }
 
 export function startConsole(
@@ -356,12 +542,13 @@ export function startConsole(
   const cursorSecret = randomBytes(32);
   const clock = options.now ?? (() => new Date());
   let readOnly: DatabaseConnection | undefined;
+  const readOnlyTimeoutMs = normalizeBusyTimeoutMs(options.dbTimeoutMs, 250);
   const getDb = (): DatabaseConnection => {
     if (root.dbPath === ':memory:') return root.db;
     if (!readOnly) {
       readOnly = openDatabaseConnection(root.dbPath, {
         readOnly: true,
-        timeoutMs: options.dbTimeoutMs ?? 250,
+        timeoutMs: readOnlyTimeoutMs,
       });
     }
     return readOnly;
@@ -375,7 +562,36 @@ export function startConsole(
     }
     readOnly = undefined;
   };
-  const { dbTimeoutMs: _dbTimeoutMs, ...serverOptions } = options;
+  const { dbTimeoutMs: _dbTimeoutMs, deploymentTimeoutMs, ...serverOptions } = options;
+  const environment = options.environment ?? env.AINS_ENVIRONMENT ?? root.environment ?? 'local';
+  if (root.dbPath !== ':memory:') {
+    const probe = openDatabaseConnection(root.dbPath, {
+      readOnly: true,
+      timeoutMs: readOnlyTimeoutMs,
+    });
+    try {
+      assertDatabaseEnvironment(probe, environment);
+    } finally {
+      probe.close();
+    }
+  }
+  const commands =
+    options.commands ??
+    new ConsoleCommandService({
+      db: root.db,
+      environment,
+      now: clock,
+      scope,
+      policies: root.policies,
+      management: root.management,
+      runtime: root.runtime,
+      deploymentAdapters: options.deployments,
+      deploymentTimeoutMs: normalizeDeploymentTimeoutMs(deploymentTimeoutMs),
+    });
+  const engineeringChecks = options.engineeringChecks ?? (() => engineeringChecksFor(root));
+  const devTools =
+    options.devTools ??
+    (env.AINS_CONSOLE_DEV_TOOLS === 'true' ? devToolsFor(root) : undefined);
   const queries: ConsoleQueries = {
     snapshot: () => snapshot(root, getDb(), scope, clock()),
     process: id => readProcessObservation(getDb(), scope, id),
@@ -396,6 +612,12 @@ export function startConsole(
   };
   return listenConsole(root.assets.rootDir, env, queries, {
     ...serverOptions,
+    environment: options.environment,
+    rootEnvironment: [root.environment, options.rootEnvironment],
+    scope,
+    commands,
+    engineeringChecks,
+    devTools,
     storage: root.dbPath === ':memory:' ? 'shared-memory' : 'readonly',
   });
 }

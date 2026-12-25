@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDatabaseConnection } from '../../foundation/runtime/server/database.ts';
 import { ContractRegistry } from '../../foundation/runtime/contracts/schema-registry.ts';
+import { executionContractDigest } from '../../foundation/runtime/contracts/digest.ts';
 import {
   CapabilityRegistry,
   buildServiceNodes,
@@ -12,8 +13,10 @@ import {
   ensureGovernanceSchema,
 } from '../../modules/governance/backend/public.ts';
 import {
+  WorkerSessionService,
   WorkflowRuntime,
   WorkflowRegistry,
+  buildLocalReleaseManifest,
   createTaskStatsProvider,
   ensureOrchestrationSchema,
   loadWorkflowDefinitions,
@@ -55,6 +58,48 @@ const runtime = new WorkflowRuntime({
 });
 const context = { tenantId: 'tenant-a', appId: 'app-a' };
 const owner = 'crawler-service';
+const principal = {
+  principalId: 'demo-worker',
+  token: 'demo-worker-token',
+  scopes: [context],
+  storageScope: 'local',
+};
+const sessions = new WorkerSessionService({
+  db,
+  contracts,
+  capabilities,
+  environment: 'local',
+  identity: { mode: 'local', principals: [principal] },
+  releases: [
+    buildLocalReleaseManifest(capabilities.list(), {
+      releaseId: 's01-probe',
+      build: 'probe',
+    }),
+  ],
+});
+const worker = {
+  principal,
+  context: { tenantId: context.tenantId, appId: context.appId, userId: principal.principalId },
+};
+const registered = sessions.register(worker, {
+  instanceId: 'demo-worker',
+  bootId: 's01-probe-boot',
+  releaseId: 's01-probe',
+  maxConcurrency: 1,
+  bindings: [
+    {
+      ref: 'crawler.fetch@1',
+      digestFormat: 'execution-v2',
+      contractDigest: executionContractDigest(capabilities.getByRef('crawler.fetch@1')),
+    },
+  ],
+});
+sessions.heartbeat(worker, registered.sessionId, {
+  generation: registered.generation,
+  seq: 1,
+  freeSlots: 1,
+  bindings: [{ ref: 'crawler.fetch@1', readiness: 'READY' }],
+});
 const original = capabilities.getByRef('crawler.fetch@1');
 assert.equal(original.owner, owner);
 
@@ -98,16 +143,29 @@ try {
   check(0);
   const first = start('ORDER-1');
   check(1);
-  const leased = runtime.pollTask({
-    context,
-    workerId: 'demo-worker',
-    taskTypes: ['crawler.fetch'],
-  });
+  const leased = sessions.poll(worker, registered.sessionId, {
+    requestId: 's01-probe-poll',
+    freeSlots: 1,
+    refs: ['crawler.fetch@1'],
+  }).task;
   assert.equal(leased?.processId, first);
+  assert.ok(leased);
   check(1);
   const second = start('ORDER-2');
   check(2);
   runtime.cancelProcess(first, context, 'test');
+  runtime.reportTaskV2(
+    leased.id,
+    {
+      sessionId: registered.sessionId,
+      leaseToken: leased.leaseToken,
+      attempt: leased.attempt,
+      status: 'SUCCEEDED',
+      output: { contentRef: 'object://demo-content/s01-probe/content.html' },
+      execution: capabilities.getByRef('crawler.fetch@1').runtime,
+    },
+    worker.context,
+  );
   check(1);
   runtime.cancelProcess(second, context, 'test');
   check(0);

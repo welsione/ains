@@ -79,7 +79,11 @@ try {
       body: JSON.stringify({ workerId: 'worker-01', taskTypes: ['crawler.fetch', 'agent.analyze'] }),
     });
     assert.equal(poll.status, 200);
-    assert.ok((await poll.json()).data.task);
+    assert.equal(
+      (await poll.json()).data.task,
+      null,
+      'legacy poll must not claim the v2 capability task',
+    );
     const waitStarted = Date.now();
     let onlineCount = 0;
     while (Date.now() - waitStarted < 8000) {
@@ -108,9 +112,22 @@ try {
   await page.click('form button');
   await page.locator('#title:text-is("总览")').waitFor();
   await page.getByText('运行指标').first().waitFor();
+  assert.equal(await page.innerText('#mode-pill'), '只读');
+  assert.equal(await page.innerText('#mode-note'), '本机 · 只读模式');
   assert.match(await page.innerText('#view'), /更新时间/);
   await page.getByLabel('指标时间窗').selectOption('5m');
-  await page.getByText(/窗口 5m/).waitFor();
+  await page.getByText(/窗口 5 分钟/).waitFor();
+  const overviewText = await page.innerText('#view');
+  assert.match(overviewText, /暂无样本数据/);
+  assert.doesNotMatch(overviewText, /NO_SAMPLES|NOT_RECORDED|nextDeadline|businessRejected|latency\.p95/);
+  const zeroSampleCards = await page.evaluate(() => [...document.querySelectorAll('#view .metric.static')]
+    .map(el => el.innerText.replace(/\s+/g, ' '))
+    .filter(text => /成功率|P95 延迟/.test(text)));
+  assert.equal(zeroSampleCards.length, 3);
+  for (const cardText of zeroSampleCards) {
+    assert.equal((cardText.match(/暂无样本/g) || []).length, 1, 'zero-sample card repeats text: ' + cardText);
+    assert.doesNotMatch(cardText, /0\/0/, 'zero-sample card repeats counts: ' + cardText);
+  }
   const screenshot = async name => {
     if (!['artifact', 'source'].includes(kind)) return;
     fs.mkdirSync('artifacts/console', { recursive: true });
@@ -121,14 +138,55 @@ try {
   }
   await screenshot('overview');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
-  for (const width of [1440, 375]) {
-    await page.setViewportSize({ width, height: 900 });
+  for (const [width, height] of [[1440, 900], [375, 812]]) {
+    await page.setViewportSize({ width, height });
     for (const name of ['总览', '架构拓扑', '模块', '服务与实例', '能力', '工作流', '任务与执行']) {
       await page.locator('nav').getByText(name, { exact: true }).click();
       assert.equal(await page.innerText('#title'), name);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name);
+      if (width === 375) {
+        const navState = await page.evaluate(() => {
+          const nav = document.querySelector('nav');
+          const current = nav?.querySelector('[aria-current="page"]');
+          if (!nav || !current) return null;
+          const navRect = nav.getBoundingClientRect();
+          const currentRect = current.getBoundingClientRect();
+          return { visible: currentRect.left >= navRect.left - 1 && currentRect.right <= navRect.right + 1,
+            nav: [Math.round(navRect.left), Math.round(navRect.right)],
+            current: [Math.round(currentRect.left), Math.round(currentRect.right)] };
+        });
+        assert.ok(navState?.visible, name + ' current nav not visible at 375: ' + JSON.stringify(navState));
+      }
+      if (name === '总览' && width === 375) {
+        const layout = await page.evaluate(() => [...document.querySelectorAll('#view .metrics')].map(grid => ({
+          columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+          minCard: Math.min(...[...grid.querySelectorAll('.metric')].map(card => card.getBoundingClientRect().width)),
+        })));
+        assert.ok(layout.length >= 2, 'expected metrics grids on overview');
+        assert.ok(layout.every(item => item.columns <= 2), 'metrics columns at 375: ' + JSON.stringify(layout));
+        assert.ok(layout.every(item => item.minCard >= 120), 'metric card width at 375: ' + JSON.stringify(layout));
+      }
       if (name === '模块' && kind === 'example') assert.match(await page.innerText('#view'), /city/);
       if (name === '架构拓扑' && width === 1440) await screenshot('topology');
+      if (name === '模块' && width === 1440) {
+        await page.getByLabel('模块 ID').fill('__no_such_module__');
+        await page.getByRole('button', { name: '查询', exact: true }).click();
+        await page.getByText('没有匹配的模块').waitFor();
+        assert.equal(await page.locator('#view section.panel').count(), 1);
+        await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+        assert.equal(await page.getByLabel('模块 ID').inputValue(), '');
+        await page.getByLabel('模块 ID').fill('draft-keep-me');
+        await page.evaluate(() => { document.querySelector('#view [aria-label="模块 ID"]').dataset.probe = 'old'; });
+        const refreshed = page.waitForResponse(response => response.url().includes('/api/v1/snapshot') && response.ok());
+        await page.evaluate(() => document.querySelector('#refresh').click());
+        await refreshed;
+        await page.waitForFunction(() => {
+          const active = document.activeElement;
+          return Boolean(active) && active.getAttribute('aria-label') === '模块 ID' &&
+            active.value === 'draft-keep-me' && !active.dataset.probe;
+        });
+        await page.getByLabel('模块 ID').fill('');
+      }
     }
     if (kind === 'source' || kind === 'artifact') {
       await page.locator('td button').first().click();

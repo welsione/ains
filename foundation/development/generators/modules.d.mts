@@ -9,6 +9,22 @@ export interface ModuleEntry {
   file: string;
 }
 
+export interface ModulePageAllowlist {
+  allowedApiUrls: string[];
+  allowedTypes: string[];
+}
+
+export interface ModuleExtensionRequestRule {
+  method: 'GET' | 'POST';
+  path?: string;
+  pathPrefix?: string;
+  permission: string;
+}
+
+export interface ModuleExtensionRules {
+  requestRules: ModuleExtensionRequestRule[];
+}
+
 export interface ModuleInfo {
   id: string;
   dir: string;
@@ -18,6 +34,8 @@ export interface ModuleInfo {
   requires: string[];
   hosts?: string[];
   resources?: ModuleResource[];
+  page: ModulePageAllowlist;
+  extension: ModuleExtensionRules;
 }
 
 export class ModuleConfigError extends Error {
@@ -85,5 +103,7 @@ export function renderProjectManifest(options: {
     entries: Record<string, string>;
     requires: string[];
     resources: ModuleResource[];
+    page: ModulePageAllowlist;
+    extension: ModuleExtensionRules;
   }>;
 };
