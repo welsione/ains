@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { runRecordChecks } from './record-check.mjs';
 
 const executablePath = [
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
@@ -21,6 +22,7 @@ if (!executablePath) {
 }
 
 const baseUrl = process.env.DEMO_URL ?? 'http://127.0.0.1:8787';
+const localTestUrl = process.env.AINS_UI_LOCAL_URL;
 const artifactDir = path.resolve(process.env.UI_ARTIFACT_DIR ?? 'artifacts');
 fs.mkdirSync(artifactDir, { recursive: true });
 
@@ -44,6 +46,10 @@ try {
   await navigation.getByRole('button', { name: '服务节点', exact: true }).click();
   await page.locator('main').getByRole('heading', { name: '服务节点', exact: true }).waitFor();
   await page.screenshot({ path: path.join(artifactDir, 'ui-app.png'), fullPage: true });
+  if (pageErrors.length || consoleMessages.some(m => m.type === 'error')) {
+    throw new Error(JSON.stringify({ pageErrors, consoleMessages }));
+  }
+  await runRecordChecks({ page, baseUrl, artifactDir, localTestUrl, expectedPort: process.env.E2E_PORT });
   if (pageErrors.length || consoleMessages.some(m => m.type === 'error')) {
     throw new Error(JSON.stringify({ pageErrors, consoleMessages }));
   }

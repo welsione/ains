@@ -19,6 +19,7 @@
     "scripts/demo.sh",
     "tests/api.test.ts",
     "tests/e2e/e2e-check.mjs",
+    "tests/e2e/record-check.mjs",
     "tests/e2e/run-e2e.mjs",
     "tests/e2e/run-ui.mjs",
     "tests/e2e/ui-check.mjs",

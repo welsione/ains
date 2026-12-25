@@ -989,6 +989,26 @@ function entryImportPath(entryFile, outDir) {
   return relative.replace(/\.(tsx?|mts|cts)$/, '.js');
 }
 
+function resolveWebContributionType(rootDir, outDir) {
+  const candidates = [
+    'foundation/runtime/web/contributions.ts',
+    'foundation/runtime/web/contributions.d.ts',
+    'vendor/ains/foundation/runtime/web/contributions.ts',
+    'vendor/ains/foundation/runtime/web/contributions.d.ts',
+  ];
+  for (const relative of candidates) {
+    const file = path.join(rootDir, relative);
+    if (!fs.existsSync(file)) continue;
+    if (file.endsWith('.d.ts')) {
+      let specifier = toPosix(path.relative(outDir, file)).replace(/\.d\.ts$/, '.js');
+      if (!specifier.startsWith('.')) specifier = `./${specifier}`;
+      return specifier;
+    }
+    return entryImportPath(file, outDir);
+  }
+  return null;
+}
+
 export function renderModuleRegistries({
   rootDir,
   moduleRoots,
@@ -1007,12 +1027,29 @@ export function renderModuleRegistries({
       `// Host: ${host}`,
     ];
     const withEntry = selected.filter((module) => module.entries[entryKey]);
+    const webContributionType = host === 'web' && withEntry.length > 0
+      ? resolveWebContributionType(root, outputDir)
+      : null;
+    if (webContributionType) {
+      lines.push(`import type { FrontendContribution } from '${webContributionType}';`);
+    }
     withEntry.forEach((module, index) => {
       lines.push(
         `import * as module${index} from '${entryImportPath(module.entries[entryKey].file, outputDir)}';`,
       );
     });
     lines.push('');
+    if (host === 'web' && withEntry.length > 0) {
+      if (!webContributionType) {
+        lines.push('type FrontendContribution = { pages?: readonly unknown[]; extensions?: readonly unknown[]; amisRenderers?: readonly unknown[] };');
+      }
+      lines.push('type AssertWebContribution<T extends FrontendContribution> = T;');
+      withEntry.forEach((module, index) => {
+        lines.push(`// Web entry "${module.id}" (${module.entries[entryKey].relative}): must export \`contribution\`.`);
+        lines.push(`type WebContribution${index} = AssertWebContribution<typeof module${index}.contribution>;`);
+      });
+      lines.push('');
+    }
     if (withEntry.length === 0) {
       lines.push(
         'export const modules: readonly { id: string; requires: readonly string[]; entry: Record<string, never> }[] = [];',

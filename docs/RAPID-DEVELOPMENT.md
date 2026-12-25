@@ -1,5 +1,7 @@
 # AINS 快速开发手册
 
+平台的开发范围和验收条件见 [RD2 开发方案](ai/RD2.md)。
+
 ## 从一个空业务目录开始
 
 根目录先执行 `pnpm install --frozen-lockfile`。需要 Node.js 24 或更高版本，pnpm 10.30.3。把生成项目放在工作区外。
@@ -19,7 +21,26 @@ pnpm dev
 - 加 `--no-install` 可先检查文件。在生成项目中执行 `pnpm install --frozen-lockfile` 后再创建模块。
 - 默认脚手架在创建前从当前平台源码构建运行包。交付到 `vendor/ains` 后，应用独立运行。已有应用不会自动更新这份快照。
 - `pnpm verify:module customer` 重新生成契约、比较派生文件、运行项目级类型检查并单独执行模块测试。只想运行测试可使用 `pnpm test:module customer`。检查手改生成物应先单独执行只读的 `pnpm check:contracts`。
-- `pnpm verify` 包含浏览器检查，需要可用的 Chrome 或 Chromium。可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定路径。
+- 在生成的应用中运行 `pnpm verify` 完成真实页面验收。需要 Chrome 或 Chromium，可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定路径。只重跑浏览器用 `pnpm test:ui`。
+
+## 怎么判断页面真的可用
+
+`pnpm context customer` 只读列出模块信息。`standardRecord` 包含字段及约束、表单和列表来源、生效的页面资源版本、API、手写入口、测试与重启要求。先看 `source` 确认要改的文件。标题冲突时查看 `titleConflicts` 的两个路径和建议。普通自定义模块只列出已知资源。
+
+| 现象 | 检查方法和处理 |
+|---|---|
+| 前端入口导出拼错 | `pnpm verify:module customer` 会在 Web 注册表检查类型。修复对应模块的 `frontend/public.ts`，导出 `contribution` |
+| 应用能编译，页面却不见了或漏了字段 | `pnpm test:ui` 从启用模块的模型推断预期，逐个打开页面，检查字段、新增、刷新、编辑、搜索和删除，并按记录 ID 读回 API。核对 `RECORD_UI_PASS` 中的模块 |
+| 页面标题不生效 | 改模型 `x-ains.title`。旧标准页中的 `schema.title` 和它相同时仍兼容。如冲突，删除旧页面上的重复标题。自定义页面可以有自己的标题 |
+| 浏览器样例不满足业务规则 | 在模块的 `tests/ui-fixtures.json` 指定输入。不同阶段可分别写 `create` 和 `update`，其余字段由测试生成 |
+
+例如，客户名称限制为中文时，可以在 `modules/customer/tests/ui-fixtures.json` 中写入以下样例。
+
+```json
+{ "create": { "name": "青山商行" }, "update": { "name": "远山商行", "city": "苏州" } }
+```
+
+上例假定已增加下文的城市字段。标准页面测试先省略可选字段，再在编辑时填写。请用应用的测试命令启动临时服务。通用写入检查需要本轮子进程提供的回环地址和空记录集合，检测到预存数据时会停止。没有启用标准模型时只保留原有应用检查。
 
 ## 模块维护范围
 
@@ -68,6 +89,22 @@ pnpm dev
 无效字段返回 422，旧版本写入返回 409，记录不存在或位于其他租户、应用时返回 404。列表搜索使用 SQLite 的 lower 和 instr，适用于小规模基础资料。记录保存在共享的 ains_records 表，使用模块 ID、租户 ID、应用 ID 限定范围。演示环境的租户与应用来自请求头，生产环境必须接入可信身份、权限检查和审计。
 
 复杂唯一性约束、多表关联、跨记录事务及外部副作用请自定义后端和测试。标准记录模块当前没有自动建业务专表、自动数据迁移、导入导出、软删除或权限生成能力。
+
+### 保存前业务校验
+
+在 `backend/public.ts` 里给 `recordRoutes` 传第二个参数。同步函数可以直接抛出业务错误。异步函数应返回代表全部校验工作的 Promise，等待的子操作也要写 `await`。下面以独立应用为例，保留文件中原有的 import，补充错误函数的导入并替换 `registerServer` 声明。
+
+```ts
+import { badRequest } from '../../../vendor/ains/foundation/runtime/core/errors.js';
+
+export const registerServer = recordRoutes<CustomerInputV1>('customer-input.v1', values => {
+  if (values.name.trim() === '待定') {
+    throw badRequest('NAME_REQUIRED', '请填写客户的正式名称');
+  }
+});
+```
+
+新增和修改会先校验 Schema，再等待业务校验，最后才执行写入。抛错或 Promise 被拒绝时，新增不落库，修改不改变记录和版本。删除不调用该函数。等待期间其他请求可以修改记录，提交时仍须匹配版本。校验函数只检查输入，避免发送通知或产生其他不可回滚的副作用。对跨记录唯一性要求仍需数据库约束。
 
 ## 数据位置与部署
 

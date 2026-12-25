@@ -59,7 +59,7 @@ const serverLog = path.join(tmpdir, 'server.log');
 const workerLog = path.join(tmpdir, 'worker.log');
 const env = { ...process.env };
 env.AINS_CONSOLE_ENABLED = 'false';
-for (const name of ['DEMO_WORKER_DB', 'DEMO_URL', 'PLATFORM_URL', 'AI_NATIVE_SCAFFOLD_TEMPLATE']) delete env[name];
+for (const name of ['DEMO_WORKER_DB', 'DEMO_URL', 'PLATFORM_URL', 'AI_NATIVE_SCAFFOLD_TEMPLATE', 'AINS_UI_LOCAL_URL']) delete env[name];
 env.E2E_PORT = String(port);
 env.PORT = String(port);
 env.HOST = '127.0.0.1';
@@ -81,6 +81,7 @@ try {
     process.exitCode = 1;
   } else {
     worker = startProcess(process.execPath, ['--import', 'tsx', 'apps/worker/src/main.ts'], env, workerLog);
+    env.AINS_UI_LOCAL_URL = env.PLATFORM_URL;
     const result = spawnSync(process.execPath, ['tests/e2e/ui-check.mjs'], {
       cwd: root,
       env,

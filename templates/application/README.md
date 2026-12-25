@@ -40,7 +40,26 @@ pnpm dev
 { "city": { "type": "string", "title": "城市", "maxLength": 64 } }
 ```
 
-支持字符串、字符串枚举、整数和数字。字段标题用于表格和表单，`required` 控制必填项。改变字段名、必填项或枚举值后要同步修改测试样例，并自行设计存量记录迁移。手写扩展保留在 `backend/public.ts` 和 `frontend/public.ts`，无需重复执行创建命令。
+支持字符串、字符串枚举、整数和数字。字段标签来自 `properties.*.title`，`required` 控制必填项。默认 React 表格和表单按 `properties` 顺序与字段标题呈现，修改 `frontend/pages/<id>.page.v1.json` 不会重排默认 React 列表（页面 JSON 仅维护 AMIS 页面与白名单资源）。改变字段名、必填项或枚举值后要同步修改测试样例，并自行设计存量记录迁移。模型和标题修改不改写手写扩展源码与历史数据。
+
+### 常见修改与验收路径
+
+先运行 `pnpm context customer`。在 `standardRecord` 中查看字段和约束、表单和列表的来源、API、可编辑的前后端入口及测试文件。该命令只读，标题冲突时仍可运行。没有标准模型的模块仅列出已知资源。
+
+| 目标 | 操作 |
+|---|---|
+| 新增城市 | 编辑上述 Schema 的 `properties.city`。在 `modules/customer/tests/records.test.ts` 验证省略、64 字符及超长输入 |
+| 修改显示标题 | 改 Schema 的 `x-ains.title`。保留作为 TypeScript 类型名的顶层 `title`。旧标准页有同名标题时仍可用，如有冲突，按提示删除页面 JSON 的 `schema.title` |
+| 拒绝违规建档 | 在 `modules/customer/backend/public.ts` 给 `recordRoutes` 传第二个参数 `beforeSave`。同步抛错或返回被拒绝的 Promise 都会阻止写入。异步规则须等待全部检查结束 |
+| 定制页面 | 在 `modules/customer/frontend/public.ts` 导出 `contribution`。保留标准模型时，浏览器验收会依据模型核对入口、字段和增删改查 |
+
+先用 `pnpm verify:module customer` 快速检查生成物、类型和模块测试，再用 `pnpm verify` 在独立临时库中运行浏览器检查。修改模型或后端后重启正在运行的 API。不要手改 `.ains/`、`vendor/ains/` 或已有业务数据。
+
+如果自动生成的数据不满足业务规则，在模块的 `tests/ui-fixtures.json` 里为相应字段指定合法样例。例如创建与修改需要不同的名称时，可写入以下内容。
+
+```json
+{ "create": { "name": "青山商行" }, "update": { "name": "远山商行" } }
+```
 
 ## 目录
 

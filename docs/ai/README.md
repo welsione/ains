@@ -2,11 +2,11 @@
 
 **AINS Console**　[完整设计](../CONSOLE-DESIGN.md) · [实施计划与 DeepSeek 接手提示词](../ai/CONSOLE.md)
 
-**当前状态**　S01 已完成；[EA-1 工程架构](../ENGINEERING-ARCHITECTURE.md)与 [R0～R7 连续重构](REFACTOR.md)已完成切换（证据见 [REFACTOR-RESULTS.md](REFACTOR-RESULTS.md)）。V1.2 的 S02～M05 待另行发起功能任务；旧单卡与 V1.2 检查点保留，不互相混用。
+**已有交付**　[EA-1 工程架构](../ENGINEERING-ARCHITECTURE.md)与 [R0～R7 连续重构](REFACTOR.md)已完成切换。既有实施记录见 [重构结果](REFACTOR-RESULTS.md)、[V1.2 验证记录](V1.2-RESULTS.md)与 [RD2 验证记录](RD2-RESULTS.md)。
 
 ## 当前主线
 
-使用[快速开发提示词](PROMPTS.md#继续快速开发体系)和[交接记录](RAPID-DEVELOPMENT.md)。优先完善脚手架、模型和独立验收，服务治理 V1.2 暂缓。
+开发独立应用时从[快速开发手册](../RAPID-DEVELOPMENT.md)开始，运行 `pnpm context <模块 ID>` 定位业务文件。平台开发按 [RD2 方案](RD2.md)完善保存校验、页面验收、模块指引与默认交互。此前的[快速开发交接记录](RAPID-DEVELOPMENT.md)用于追溯首版行为。
 
 ## 工程重构（历史）
 
