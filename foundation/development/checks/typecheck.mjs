@@ -11,12 +11,28 @@ const configDir = fs.existsSync(path.join(root, 'tsconfig.web.json'))
 const requireFromRoot = createRequire(path.join(root, 'package.json'));
 const tscBin = requireFromRoot.resolve('typescript/bin/tsc');
 
-const configs = [
-  'tsconfig.web.json',
-  'tsconfig.server.json',
-  'tsconfig.worker.json',
-  'tsconfig.test.json',
-];
+const hasExamples = fs.existsSync(path.join(root, 'examples/order-analysis/modules'));
+const testConfig =
+  !hasExamples && fs.existsSync(path.join(configDir, 'tsconfig.test.public.json'))
+    ? 'tsconfig.test.public.json'
+    : 'tsconfig.test.json';
+
+const configByTarget = {
+  web: 'tsconfig.web.json',
+  server: 'tsconfig.server.json',
+  worker: 'tsconfig.worker.json',
+  test: testConfig,
+};
+
+const requested = process.argv[2];
+const configs = requested
+  ? [configByTarget[requested] ?? requested]
+  : [
+      'tsconfig.web.json',
+      'tsconfig.server.json',
+      'tsconfig.worker.json',
+      testConfig,
+    ];
 
 function runConfig(name) {
   const configPath = path.join(configDir, name);

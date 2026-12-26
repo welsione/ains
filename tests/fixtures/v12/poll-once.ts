@@ -53,7 +53,7 @@ async function main() {
           token: '',
           scopes: [{ tenantId, appId }],
         },
-        context: { tenantId, appId, userId: principalId },
+        context: { tenantId, appId, userId: principalId, roles: ['worker'] },
       },
       sessionId,
       { requestId, freeSlots: 1 },

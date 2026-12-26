@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import type { FastifyInstance } from 'fastify';
+import {
+  getAuthTokenService,
+  type AuthRole,
+  type AuthTokenClaims,
+  type AuthTokenService,
+} from './auth.js';
 
 export interface RecordInvariantsOptions<T extends Record<string, unknown>> {
   app: FastifyInstance;
@@ -8,8 +14,14 @@ export interface RecordInvariantsOptions<T extends Record<string, unknown>> {
   update?: T;
   optionalKeys?: readonly string[];
   searchTerm?: string;
+  auth?: AuthTokenService;
+  authHeaders?: Record<string, string>;
   tenantHeaders?: Record<string, string>;
   appHeaders?: Record<string, string>;
+  tenantId?: string;
+  appId?: string;
+  userId?: string;
+  roles?: readonly AuthRole[];
 }
 
 interface RecordResponseData {
@@ -50,18 +62,60 @@ function assertOmittedKeysAbsent(
 export async function assertRecordInvariants<T extends Record<string, unknown>>(
   options: RecordInvariantsOptions<T>,
 ): Promise<void> {
-  const {
-    app,
-    url,
-    create,
-    optionalKeys = [],
-    tenantHeaders = { 'x-tenant-id': 'other-tenant' },
-    appHeaders = { 'x-app-id': 'other-app' },
-  } = options;
+  const { app, url, create, optionalKeys = [] } = options;
+  const auth = options.auth ?? getAuthTokenService(app);
+  const baseClaims: Omit<AuthTokenClaims, 'iat'> = {
+    sub: options.userId ?? 'demo-user',
+    tenantId: options.tenantId ?? 'demo-tenant',
+    appId: options.appId ?? 'demo-app',
+    roles: options.roles ? [...options.roles] : ['user'],
+  };
+  const baseHeaders =
+    options.authHeaders ?? (auth ? auth.authHeaders(baseClaims) : undefined);
+  const scopedClaims = (overrides: Partial<Omit<AuthTokenClaims, 'iat'>>): Omit<AuthTokenClaims, 'iat'> => {
+    let claims = baseClaims;
+    const rawAuthorization = baseHeaders?.authorization;
+    if (auth && rawAuthorization) {
+      const match = /^Bearer\s+(.+)$/i.exec(rawAuthorization);
+      if (match?.[1]) {
+        try {
+          const verified = auth.verify(match[1].trim());
+          claims = {
+            sub: verified.userId ?? baseClaims.sub,
+            tenantId: verified.tenantId,
+            appId: verified.appId,
+            roles: [...verified.roles],
+            ...(verified.principalId !== undefined ? { principalId: verified.principalId } : {}),
+            ...(verified.releases !== undefined ? { releases: [...verified.releases] } : {}),
+            ...(verified.storageScope !== undefined ? { storageScope: verified.storageScope } : {}),
+          };
+        } catch {
+          // Fall back to the default base claims if an external header is not verifiable.
+        }
+      }
+    }
+    return { ...claims, ...overrides };
+  };
+  const tenantHeaders =
+    options.tenantHeaders ??
+    (auth
+      ? auth.authHeaders(scopedClaims({ tenantId: 'other-tenant' }))
+      : undefined);
+  const appHeaders =
+    options.appHeaders ??
+    (auth ? auth.authHeaders(scopedClaims({ appId: 'other-app' })) : undefined);
+  const withHeaders = (headers?: Record<string, string>): Record<string, string> | undefined => {
+    if (!baseHeaders && !headers) return undefined;
+    return { ...(baseHeaders ?? {}), ...(headers ?? {}) };
+  };
   const updatePayload = options.update ?? defaultUpdate(create);
 
   const listTotal = async (headers?: Record<string, string>): Promise<number> => {
-    const res = await app.inject({ method: 'GET', url: `${url}?page=1&q=`, headers });
+    const res = await app.inject({
+      method: 'GET',
+      url: `${url}?page=1&q=`,
+      headers: withHeaders(headers),
+    });
     assert.equal(res.statusCode, 200, `list failed: ${res.body}`);
     const body = res.json() as { status: number; data: RecordListData };
     assert.equal(body.status, 0);
@@ -69,7 +123,12 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
   };
 
   // 1. Create and readback with omitted optional keys absent.
-  const createdRes = await app.inject({ method: 'POST', url, payload: create });
+  const createdRes = await app.inject({
+    method: 'POST',
+    url,
+    payload: create,
+    headers: withHeaders(),
+  });
   assert.equal(createdRes.statusCode, 201, createdRes.body);
   const createdBody = createdRes.json() as { status: number; msg: string; data: RecordResponseData };
   assert.equal(createdBody.status, 0);
@@ -79,7 +138,7 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
   assertOmittedKeysAbsent(createdBody.data.values, create, optionalKeys, 'create');
 
   const itemUrl = `${url}/${encodeURIComponent(createdBody.data.id)}`;
-  const readAfterCreate = await app.inject({ method: 'GET', url: itemUrl });
+  const readAfterCreate = await app.inject({ method: 'GET', url: itemUrl, headers: withHeaders() });
   assert.equal(readAfterCreate.statusCode, 200, readAfterCreate.body);
   const readCreateBody = readAfterCreate.json() as { status: number; data: RecordResponseData };
   assert.equal(readCreateBody.status, 0);
@@ -93,12 +152,17 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
     method: 'POST',
     url,
     payload: { ...create, __ainsUnknownField__: 1 },
+    headers: withHeaders(),
   });
   assert.equal(invalidRes.statusCode, 422, invalidRes.body);
   assert.equal(await listTotal(), totalBeforeInvalid, '422 拒绝后记录总数不得变化');
 
   // 3. Missing record returns 404.
-  const missingRes = await app.inject({ method: 'GET', url: `${url}/non-existent-id` });
+  const missingRes = await app.inject({
+    method: 'GET',
+    url: `${url}/non-existent-id`,
+    headers: withHeaders(),
+  });
   assert.equal(missingRes.statusCode, 404, missingRes.body);
 
   // 4. Tenant and app scope isolation.
@@ -108,7 +172,7 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
   ] as const) {
     assert.equal(await listTotal(headers), 0, `${label} 隔离下列表 total 应为 0`);
     assert.equal(
-      (await app.inject({ method: 'GET', url: itemUrl, headers })).statusCode,
+      (await app.inject({ method: 'GET', url: itemUrl, headers: withHeaders(headers) })).statusCode,
       404,
       `${label} 隔离下 GET 应返回 404`,
     );
@@ -116,7 +180,7 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
       (await app.inject({
         method: 'POST',
         url: `${itemUrl}/update`,
-        headers,
+        headers: withHeaders(headers),
         payload: { revision: 1, values: updatePayload },
       })).statusCode,
       404,
@@ -126,14 +190,14 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
       (await app.inject({
         method: 'POST',
         url: `${itemUrl}/delete`,
-        headers,
+        headers: withHeaders(headers),
         payload: { revision: 1 },
       })).statusCode,
       404,
       `${label} 隔离下 delete 应返回 404`,
     );
   }
-  const intactAfterIsolation = await app.inject({ method: 'GET', url: itemUrl });
+  const intactAfterIsolation = await app.inject({ method: 'GET', url: itemUrl, headers: withHeaders() });
   assert.equal(intactAfterIsolation.statusCode, 200);
   assert.equal((intactAfterIsolation.json() as { data: RecordResponseData }).data.revision, 1);
 
@@ -142,6 +206,7 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
     method: 'POST',
     url: `${itemUrl}/update`,
     payload: { revision: 1, values: updatePayload },
+    headers: withHeaders(),
   });
   assert.equal(updateRes.statusCode, 200, updateRes.body);
   const updateBody = updateRes.json() as { status: number; data: RecordResponseData };
@@ -150,7 +215,7 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
   assert.deepEqual(updateBody.data.values, updatePayload);
   assertOmittedKeysAbsent(updateBody.data.values, updatePayload, optionalKeys, 'update');
 
-  const readAfterUpdate = await app.inject({ method: 'GET', url: itemUrl });
+  const readAfterUpdate = await app.inject({ method: 'GET', url: itemUrl, headers: withHeaders() });
   assert.equal(readAfterUpdate.statusCode, 200, readAfterUpdate.body);
   const readUpdateBody = readAfterUpdate.json() as { data: RecordResponseData };
   assert.equal(readUpdateBody.data.revision, 2);
@@ -167,6 +232,7 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
     const searchRes = await app.inject({
       method: 'GET',
       url: `${url}?page=1&q=${encodeURIComponent(effectiveSearch)}`,
+      headers: withHeaders(),
     });
     assert.equal(searchRes.statusCode, 200, searchRes.body);
     const searchBody = searchRes.json() as { status: number; data: RecordListData };
@@ -183,6 +249,7 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
     method: 'POST',
     url: `${itemUrl}/update`,
     payload: { revision: 1, values: create },
+    headers: withHeaders(),
   });
   assert.equal(staleUpdate.statusCode, 409, staleUpdate.body);
   assert.equal((staleUpdate.json() as { code?: string }).code, 'STALE_RECORD');
@@ -191,11 +258,12 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
     method: 'POST',
     url: `${itemUrl}/delete`,
     payload: { revision: 1 },
+    headers: withHeaders(),
   });
   assert.equal(staleDelete.statusCode, 409, staleDelete.body);
   assert.equal((staleDelete.json() as { code?: string }).code, 'STALE_RECORD');
 
-  const readAfterStale = await app.inject({ method: 'GET', url: itemUrl });
+  const readAfterStale = await app.inject({ method: 'GET', url: itemUrl, headers: withHeaders() });
   assert.equal(readAfterStale.statusCode, 200);
   const readStaleBody = readAfterStale.json() as { data: RecordResponseData };
   assert.equal(readStaleBody.data.revision, 2);
@@ -206,7 +274,11 @@ export async function assertRecordInvariants<T extends Record<string, unknown>>(
     method: 'POST',
     url: `${itemUrl}/delete`,
     payload: { revision: 2 },
+    headers: withHeaders(),
   });
   assert.equal(deleteRes.statusCode, 200, deleteRes.body);
-  assert.equal((await app.inject({ method: 'GET', url: itemUrl })).statusCode, 404);
+  assert.equal(
+    (await app.inject({ method: 'GET', url: itemUrl, headers: withHeaders() })).statusCode,
+    404,
+  );
 }

@@ -7,12 +7,17 @@ trap 'rm -rf "$workdir"' EXIT
 
 pnpm generate:contracts
 pnpm check:contracts
-pnpm typecheck:web
-pnpm typecheck:server
-pnpm typecheck:worker
-node --import tsx --test tests/architecture/{foundation-runtime,module-manifest}.test.ts \
-  tests/codegen/watch.test.ts tests/integration/{clean,legacy-data-hint,rapid-module}.test.ts \
-  tests/integration/rd2-*.test.ts
+pnpm typecheck
+pnpm test:architecture
+node --import tsx --test \
+  tests/codegen/watch.test.ts \
+  tests/integration/a03-modular-allowlists.test.ts \
+  tests/integration/clean.test.ts \
+  tests/integration/console-s02.test.ts \
+  tests/integration/legacy-data-hint.test.ts \
+  tests/integration/rapid-module.test.ts \
+  tests/integration/rd2-*.test.ts \
+  tests/integration/record-test-helper.test.ts
 node --test foundation/development/scaffold/test/copy-safety.test.mjs
 pnpm build
 AINS_LOCAL_KIT="$PWD/dist/local-kit" node --import tsx --test tests/e2e/rd2-web-entry.ts

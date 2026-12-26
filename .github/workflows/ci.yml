@@ -17,6 +17,8 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright-core install --with-deps chromium
+      - run: pnpm typecheck
+      - run: pnpm test:architecture
       - run: pnpm verify:public
       - name: Run full demo suite when the optional modules are present
         if: hashFiles('examples/order-analysis/modules/**/module.json') != ''

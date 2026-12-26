@@ -1,5 +1,6 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { TenantContext } from '../../../foundation/runtime/core/context.js';
+import type { AuthenticatedContext } from '../../../foundation/runtime/server/auth.js';
 import { badRequest, conflict, HttpError, notFound } from '../../../foundation/runtime/core/errors.js';
 import { stableJson } from '../../../foundation/runtime/core/stable-json.js';
 import {
@@ -61,7 +62,7 @@ export interface LocalWorkerIdentityConfig {
 
 export interface AuthenticatedWorker {
   principal: LocalWorkerPrincipal;
-  context: TenantContext;
+  context: AuthenticatedContext;
 }
 
 export interface SessionServiceOptions {
@@ -198,38 +199,6 @@ interface NormalizedBinding {
   localConcurrency: number;
 }
 
-export function defaultLocalWorkerIdentity(
-  env: NodeJS.ProcessEnv = process.env,
-): LocalWorkerIdentityConfig {
-  const flag = (env.AINS_LOCAL_IDENTITY ?? '').trim().toLowerCase();
-  if (flag === 'disabled' || flag === 'off' || flag === '0' || flag === 'false') {
-    return { mode: 'local', principals: [] };
-  }
-  return {
-    mode: 'local',
-    principals: [
-      {
-        principalId: env.WORKER_PRINCIPAL ?? 'local-worker',
-        token: env.WORKER_TOKEN ?? 'local-worker-token',
-        scopes: [
-          {
-            tenantId: env.DEMO_TENANT_ID ?? 'demo-tenant',
-            appId: env.DEMO_APP_ID ?? 'demo-app',
-          },
-        ],
-        storageScope: env.WORKER_STORAGE_SCOPE ?? 'local',
-      },
-    ],
-  };
-}
-
-function tokenMatches(expected: string, provided: string): boolean {
-  const left = Buffer.from(expected);
-  const right = Buffer.from(provided);
-  if (left.length !== right.length) return false;
-  return timingSafeEqual(left, right);
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -240,7 +209,6 @@ export class WorkerSessionService {
   private readonly capabilities: CapabilityRegistry;
   private readonly environment: string;
   private readonly now: () => Date;
-  private readonly identity: LocalWorkerIdentityConfig;
   private readonly releases: ReleaseManifest[];
   private readonly heartbeatIntervalMs: number;
   private readonly onlineTtlMs: number;
@@ -257,7 +225,6 @@ export class WorkerSessionService {
     this.environment = assertDatabaseEnvironment(this.db, options.environment ?? 'local', {
       now: this.now,
     });
-    this.identity = options.identity ?? { mode: 'local', principals: [] };
     this.releases =
       options.releases ?? [buildLocalReleaseManifest(options.capabilities.list())];
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
@@ -336,75 +303,50 @@ export class WorkerSessionService {
     throw new HttpError(status, code, message);
   }
 
-  authenticate(input: {
-    principalId?: string;
-    token?: string;
-    context: TenantContext;
-  }): AuthenticatedWorker {
-    const { context } = input;
-    const actor = input.principalId?.trim() || 'anonymous';
-    if (!this.identity || this.identity.mode !== 'local' || this.identity.principals.length === 0) {
-      return this.authRejection(
+  authenticate(context: AuthenticatedContext): AuthenticatedWorker {
+    if (!context.roles?.includes('worker')) {
+      throw new HttpError(403, 'WORKER_FORBIDDEN', 'Worker role required');
+    }
+    const principalId = (context.principalId ?? context.userId ?? '').trim();
+    if (!principalId) {
+      this.authRejection(
         context,
-        actor,
+        'anonymous',
         401,
         'WORKER_UNAUTHENTICATED',
-        'Worker identity is not enabled',
-        'local_identity_disabled',
+        'Worker principal is required',
+        'principal_missing',
       );
     }
-    if (!input.principalId?.trim() || !input.token?.trim()) {
-      return this.authRejection(
+    if (!context.tenantId?.trim() || !context.appId?.trim()) {
+      this.authRejection(
         context,
-        actor,
-        401,
-        'WORKER_UNAUTHENTICATED',
-        'Worker principal and token are required',
-        'credentials_missing',
-      );
-    }
-    if (!context.tenantId || !context.appId) {
-      return this.authRejection(
-        context,
-        actor,
+        principalId,
         401,
         'WORKER_SCOPE_REQUIRED',
-        'Worker scope headers are required',
+        'Worker scope is required',
         'scope_missing',
       );
     }
-    const principal = this.identity.principals.find(
-      (candidate) => candidate.principalId === input.principalId,
-    );
-    if (!principal || !tokenMatches(principal.token, input.token as string)) {
-      return this.authRejection(
-        context,
-        actor,
-        401,
-        'WORKER_UNAUTHENTICATED',
-        'Worker identity is not recognized',
-        'credentials_invalid',
-      );
-    }
-    const allowed = principal.scopes.some(
-      (scope) => scope.tenantId === context.tenantId && scope.appId === context.appId,
-    );
-    if (!allowed) {
-      return this.authRejection(
-        context,
-        principal.principalId,
-        403,
-        'WORKER_SCOPE_FORBIDDEN',
-        'Worker identity is not authorized for this scope',
-        'scope_not_allowed',
-      );
-    }
+    const releases = context.releases ? [...context.releases] : undefined;
+    const storageScope = context.storageScope;
+    const principal: LocalWorkerPrincipal = {
+      principalId,
+      token: '',
+      scopes: [{ tenantId: context.tenantId, appId: context.appId }],
+      ...(releases !== undefined ? { releases } : {}),
+      ...(storageScope !== undefined ? { storageScope } : {}),
+    };
     return {
       principal,
       context: {
         tenantId: context.tenantId,
         appId: context.appId,
-        userId: principal.principalId,
+        userId: principalId,
+        roles: context.roles,
+        principalId,
+        ...(releases !== undefined ? { releases } : {}),
+        ...(storageScope !== undefined ? { storageScope } : {}),
       },
     };
   }

@@ -169,13 +169,13 @@ function copyRuntimeResources(root, targetDir) {
 function copyTools(root, targetDir) {
   const toolsDir = path.join(targetDir, 'tools');
   fs.mkdirSync(toolsDir, { recursive: true });
-  for (const name of ['contracts.mjs', 'modules.mjs', 'contracts-cli.mjs', 'project-config.mjs', 'module-cli.mjs']) {
+  for (const name of ['build.mjs', 'contracts.mjs', 'modules.mjs', 'contracts-cli.mjs', 'project-config.mjs', 'module-cli.mjs']) {
     fs.copyFileSync(
       path.join(root, 'foundation/development/generators', name),
       path.join(toolsDir, name),
     );
   }
-  for (const name of ['clean.mjs', 'typecheck.mjs']) {
+  for (const name of ['architecture.mjs', 'clean.mjs', 'typecheck.mjs']) {
     fs.copyFileSync(
       path.join(root, 'foundation/development/checks', name),
       path.join(toolsDir, name),

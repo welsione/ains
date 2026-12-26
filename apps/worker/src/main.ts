@@ -8,11 +8,11 @@ import {
 } from '../../../foundation/runtime/contracts/index.js';
 import {
   runSessionWorker,
-  runWorkerLoop,
   type WorkerContribution,
   type CreateWorker,
   type WorkerSessionBinding,
 } from '../../../foundation/runtime/worker/index.js';
+import { createAuthTokenService } from '../../../foundation/runtime/server/auth.js';
 import type { PolledTask, TaskReport } from '../../../foundation/runtime/contracts/protocol.js';
 import { CapabilityRegistry } from '../../../foundation/runtime/contracts/capabilities.js';
 import { modules as workerModules } from '../../../.ains/generated/registry/worker.js';
@@ -27,12 +27,42 @@ function workerEnv() {
   const dataDir = process.env.DEMO_DATA_DIR
     ? path.resolve(rootDir, process.env.DEMO_DATA_DIR)
     : path.resolve(rootDir, 'data');
+  const tenantId = (process.env.AINS_TENANT_ID ?? process.env.DEMO_TENANT_ID ?? 'demo-tenant').trim();
+  const appId = (process.env.AINS_APP_ID ?? process.env.DEMO_APP_ID ?? 'demo-app').trim();
+  const principalId = (process.env.WORKER_PRINCIPAL ?? 'local-worker').trim() || 'local-worker';
+  const releaseId = process.env.AINS_RELEASE_ID ?? 'local-build';
+  const explicitToken = (process.env.WORKER_TOKEN ?? '').trim();
+  const authSecret = (process.env.AINS_AUTH_SECRET ?? '').trim();
+  let token: string;
+  if (explicitToken.startsWith('ains1.')) {
+    token = explicitToken;
+  } else if (authSecret) {
+    token = createAuthTokenService({ secret: authSecret }).issue({
+      sub: principalId,
+      principalId,
+      tenantId,
+      appId,
+      roles: ['worker'],
+      releases: [releaseId],
+    });
+  } else if (explicitToken) {
+    throw new Error(
+      'WORKER_TOKEN must be a signed ains1.* token, or AINS_AUTH_SECRET is required to mint one',
+    );
+  } else {
+    throw new Error(
+      'Worker authentication requires WORKER_TOKEN (ains1.* signed token) or AINS_AUTH_SECRET to mint a worker token',
+    );
+  }
   return {
     rootDir,
     dataDir,
     baseUrl: (process.env.PLATFORM_URL ?? 'http://127.0.0.1:8787').replace(/\/$/, ''),
-    tenantId: process.env.DEMO_TENANT_ID ?? 'demo-tenant',
-    appId: process.env.DEMO_APP_ID ?? 'demo-app',
+    tenantId,
+    appId,
+    principalId,
+    releaseId,
+    token,
     workerId: process.env.WORKER_ID ?? `worker-${process.pid}`,
     workerDbPath: process.env.DEMO_WORKER_DB
       ? path.resolve(rootDir, process.env.DEMO_WORKER_DB)
@@ -93,52 +123,28 @@ export async function runWorker(): Promise<void> {
         digestFormat: 'execution-v2',
         contractDigest: executionContractDigest(capabilities.getByRef(ref)),
       }));
-    const legacyTaskTypes = Array.from(handlers.keys()).filter(
-      (selector) => !selector.includes('@') && !selector.includes('.'),
-    );
-    const runs: Array<Promise<void>> = [];
-    if (capabilityBindings.length > 0) {
-      runs.push(
-        runSessionWorker({
-          config: {
-            baseUrl: config.baseUrl,
-            tenantId: config.tenantId,
-            appId: config.appId,
-            instanceId: config.workerId,
-            bootId: randomUUID(),
-            releaseId: process.env.AINS_RELEASE_ID ?? 'local-build',
-            maxConcurrency: 1,
-            principalId: process.env.WORKER_PRINCIPAL ?? 'local-worker',
-            token: process.env.WORKER_TOKEN ?? 'local-worker-token',
-          },
-          bindings: capabilityBindings,
-          executeTask: (task) => handler(task).executeTask(task),
-          shouldDropReport: (task, result) =>
-            handler(task).shouldDropReport?.(task, result) ?? false,
-          shouldStop: () => stopping,
-          logger: console,
-        }),
-      );
+    if (capabilityBindings.length === 0) {
+      throw new Error('Worker requires at least one versioned capability binding');
     }
-    if (legacyTaskTypes.length > 0) {
-      runs.push(
-        runWorkerLoop({
-          config: {
-            baseUrl: config.baseUrl,
-            tenantId: config.tenantId,
-            appId: config.appId,
-            workerId: config.workerId,
-          },
-          taskTypes: legacyTaskTypes,
-          executeTask: (task) => handler(task).executeTask(task),
-          shouldDropReport: (task, result) =>
-            handler(task).shouldDropReport?.(task, result) ?? false,
-          shouldStop: () => stopping,
-          logger: console,
-        }),
-      );
-    }
-    await Promise.all(runs);
+    await runSessionWorker({
+      config: {
+        baseUrl: config.baseUrl,
+        tenantId: config.tenantId,
+        appId: config.appId,
+        instanceId: config.workerId,
+        bootId: randomUUID(),
+        releaseId: config.releaseId,
+        maxConcurrency: 1,
+        principalId: config.principalId,
+        token: config.token,
+      },
+      bindings: capabilityBindings,
+      executeTask: (task) => handler(task).executeTask(task),
+      shouldDropReport: (task, result) =>
+        handler(task).shouldDropReport?.(task, result) ?? false,
+      shouldStop: () => stopping,
+      logger: console,
+    });
   } finally {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);

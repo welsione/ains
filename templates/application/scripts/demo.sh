@@ -62,6 +62,7 @@ stop_stale_demo
 
 export PORT="${port}"
 export PLATFORM_URL="http://127.0.0.1:${port}"
+export AINS_AUTH_SECRET="${AINS_AUTH_SECRET:-$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')}"
 
 echo "Starting AINS app demo on http://127.0.0.1:${port}"
 if node -e "process.exit(require('./.ains/manifests/modules.json').modules.some(m => m.entries.workers) ? 1 : 0)"; then

@@ -89,7 +89,7 @@ export type {
   PolicyTargetType,
   PauseLayer,
 } from './policies.js';
-export { WorkerSessionService, defaultLocalWorkerIdentity } from './sessions.js';
+export { WorkerSessionService } from './sessions.js';
 export type {
   AuthenticatedWorker,
   HeartbeatResponse,

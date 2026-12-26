@@ -65,6 +65,7 @@ stop_stale_demo
 
 export PORT="${port}"
 export PLATFORM_URL="http://127.0.0.1:${port}"
+export AINS_AUTH_SECRET="${AINS_AUTH_SECRET:-$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')}"
 # The current demo keeps its state under ./data. Make that explicit so
 # leftover templates/base/data from older versions does not block startup.
 export DEMO_DB="${DEMO_DB:-${PWD}/data/demo.sqlite}"

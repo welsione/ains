@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.test.json",
+  "exclude": [
+    "../../tests/architecture/fixtures/**",
+    "../../tests/integration/legacy-fixture.test.ts",
+    "../../tests/integration/v12-b5.test.ts"
+  ]
+}

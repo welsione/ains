@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { badRequest, HttpError, notFound } from '../../../foundation/runtime/core/errors.js';
+import { HttpError, notFound } from '../../../foundation/runtime/core/errors.js';
 import { contextFromRequest, ok } from '../../../foundation/runtime/server/http.js';
+import type { AuthenticatedContext } from '../../../foundation/runtime/server/auth.js';
 import type { DatabaseConnection } from '../../../foundation/runtime/server/database.js';
 import type { ContractRegistry } from '../../../foundation/runtime/contracts/schema-registry.js';
 import type { TenantContext } from '../../../foundation/runtime/core/context.js';
@@ -9,7 +10,6 @@ import {
   isCapabilityStep,
   type CapabilityDefinition,
   type ProcessRecord,
-  type TaskReport,
   type WorkflowDefinition,
 } from './types.js';
 import type { WorkflowRuntime } from './workflow-runtime.js';
@@ -34,25 +34,11 @@ export interface OrchestrationRouteDependencies {
   management?: PolicyManagementService;
 }
 
-function headerValue(request: FastifyRequest, name: string): string | undefined {
-  const raw = request.headers[name];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
 function authenticateWorker(
   sessions: WorkerSessionService,
   request: FastifyRequest,
 ) {
-  return sessions.authenticate({
-    principalId: headerValue(request, 'x-worker-principal'),
-    token: headerValue(request, 'x-worker-token'),
-    context: {
-      tenantId: headerValue(request, 'x-tenant-id') ?? '',
-      appId: headerValue(request, 'x-app-id') ?? '',
-      userId: headerValue(request, 'x-user-id') ?? 'worker',
-    },
-  });
+  return sessions.authenticate(contextFromRequest(request));
 }
 
 function sourceHost(sourceUrl: unknown): string {
@@ -100,19 +86,10 @@ function processSummary(process: ProcessRecord) {
 }
 
 
-function requireOperator(context: TenantContext): void {
-  const userId = context.userId ?? '';
-  const allowList = (process.env.AINS_OPERATORS ?? '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-  if (userId.startsWith('admin') || allowList.includes(userId)) return;
-  throw new HttpError(
-    403,
-    'OPERATOR_FORBIDDEN',
-    'This identity is read-only and cannot preview or apply management changes',
-    { actor: userId || null },
-  );
+function requireOperator(context: AuthenticatedContext): void {
+  if (!context.roles?.includes('operator')) {
+    throw new HttpError(403, 'OPERATOR_FORBIDDEN', 'Operator role required');
+  }
 }
 
 function requestBody(request: FastifyRequest): Record<string, unknown> {
@@ -244,43 +221,6 @@ export function registerOrchestrationRoutes(
     const reason = (requestBody(request).reason as string | undefined) ?? 'cancelled by user';
     const process = runtime.cancelProcess(id, context, reason);
     return ok(processSummary(process));
-  });
-
-  app.post('/api/tasks/poll', async (request) => {
-    const context = contextFromRequest(request);
-    const body = requestBody(request);
-    const workerId = body.workerId;
-    if (typeof workerId !== 'string' || !workerId.trim()) {
-      throw badRequest('WORKER_ID_REQUIRED', 'workerId is required');
-    }
-    const task = runtime.pollTask({
-      workerId,
-      taskTypes: body.taskTypes as string[],
-      context,
-    });
-    return ok({ task });
-  });
-
-  app.post('/api/tasks/:taskId/report', async (request) => {
-    const context = contextFromRequest(request);
-    const { taskId } = request.params as { taskId: string };
-    const report = requestBody(request) as unknown as TaskReport;
-    const result = runtime.reportTask(taskId, report, context);
-    return ok({
-      duplicate: result.duplicate,
-      task: {
-        taskId: result.task.id,
-        attempt: result.task.attempt,
-        state: result.task.state,
-        capabilityKey: result.task.capabilityKey,
-        operationId: result.task.operationId,
-        output: result.task.output,
-        error: result.task.error,
-        execution: result.task.execution,
-        usage: result.task.usage,
-      },
-      process: processSummary(result.process),
-    });
   });
 
   if (sessions) {
@@ -508,21 +448,6 @@ export function registerOrchestrationRoutes(
       });
     });
   }
-
-  app.get('/api/debug/queue', async (request) => {
-    const context = contextFromRequest(request);
-    const rows = db
-      .prepare(
-        `SELECT t.id AS taskId, t.step_id AS stepId, t.task_type AS taskType,
-                t.capability_key AS capabilityKey, t.capability_version AS capabilityVersion,
-                t.operation_id AS operationId, t.attempt, t.state,
-                t.worker_id AS workerId, t.deadline_at AS deadlineAt, t.reserved_tokens AS reservedTokens
-         FROM tasks t WHERE t.tenant_id = ? AND t.app_id = ?
-         ORDER BY t.created_at DESC LIMIT 100`,
-      )
-      .all(context.tenantId, context.appId);
-    return ok({ tasks: rows });
-  });
 }
 
 export function workflowContextForResponse(definition: WorkflowDefinition) {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { render as renderAmis, registerRenderer } from 'amis';
 import { bindAmisRegistrar } from './amis-registry.js';
-import { apiPageSchema, appUrl } from './api.js';
+import { apiPageSchema, appUrl, configuredAuthHeaders } from './api.js';
 
 bindAmisRegistrar((renderer) => {
   registerRenderer({
@@ -69,6 +69,7 @@ export function AmisPage({ pageId = 'processes' }: AmisPageProps) {
           headers: {
             ...(api.headers ?? {}),
             ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
+            ...configuredAuthHeaders(),
           },
           body:
             method === 'GET' || method === 'HEAD'
@@ -115,23 +116,29 @@ export function AmisPage({ pageId = 'processes' }: AmisPageProps) {
     };
   }, [pageId, reloadToken]);
 
-  const rendered = useMemo(() => {
-    if (!schema) return null;
+  const { rendered, renderError } = useMemo(() => {
+    if (!schema) return { rendered: null, renderError: null };
     try {
-      return renderAmis(schema as never, { data: {} } as never, amisOptions as never);
+      return {
+        rendered: renderAmis(schema as never, { data: {} } as never, amisOptions as never),
+        renderError: null,
+      };
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-      return null;
+      return {
+        rendered: null,
+        renderError: cause instanceof Error ? cause.message : String(cause),
+      };
     }
   }, [schema, amisOptions]);
 
   const retry = useCallback(() => setReloadToken((value) => value + 1), []);
+  const activeError = error ?? renderError;
 
-  if (error) {
+  if (activeError) {
     return (
       <div className="error-box" role="alert">
         <strong>页面暂时无法加载</strong>
-        <span>{error}</span>
+        <span>{activeError}</span>
         <button type="button" className="btn" onClick={retry}>
           重新加载
         </button>

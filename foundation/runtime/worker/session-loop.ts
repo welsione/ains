@@ -59,13 +59,13 @@ interface SessionState {
 }
 
 function headers(config: WorkerSessionConfig): Record<string, string> {
+  const token = config.token?.trim();
+  if (!token) {
+    throw new Error('Worker authentication token is required');
+  }
   return {
     'content-type': 'application/json',
-    'x-tenant-id': config.tenantId,
-    'x-app-id': config.appId,
-    'x-user-id': config.principalId ?? 'local-worker',
-    'x-worker-principal': config.principalId ?? 'local-worker',
-    'x-worker-token': config.token ?? 'local-worker-token',
+    authorization: `Bearer ${token}`,
   };
 }
 
@@ -105,6 +105,9 @@ async function readError(response: Response): Promise<{ code?: string; msg?: str
 
 export async function runSessionWorker(options: WorkerSessionLoopOptions): Promise<void> {
   const config = options.config;
+  if (!config.token || !config.token.trim()) {
+    throw new Error('Worker authentication token is required');
+  }
   const fetchImpl = options.fetchImpl ?? fetch;
   const logger = options.logger ?? console;
   const sleep =

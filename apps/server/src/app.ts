@@ -11,6 +11,12 @@ import {
   ok,
 } from '../../../foundation/runtime/server/http.js';
 import {
+  createAuthTokenService,
+  installAuthContext,
+  resolveAuthSecret,
+  type AuthTokenService,
+} from '../../../foundation/runtime/server/auth.js';
+import {
   openDatabaseConnection,
   type DatabaseConnection,
 } from '../../../foundation/runtime/server/database.js';
@@ -64,6 +70,10 @@ export interface RootAppOptions {
   sweepIntervalMs?: number | false;
   releases?: ReleaseManifest[];
   workerIdentity?: LocalWorkerIdentityConfig;
+  authSecret?: string;
+  corsOrigins?: string[] | false;
+  webAuthToken?: string;
+  apiBaseUrl?: string;
   modules: readonly RegistryModuleEntry[];
 }
 
@@ -82,6 +92,7 @@ export interface RootApp {
   policies: PlatformRuntimePolicies;
   management: PlatformPolicyManagementService;
   environment: string;
+  auth: AuthTokenService;
   close(): Promise<void>;
 }
 
@@ -94,6 +105,21 @@ function moduleEntry(modules: readonly RegistryModuleEntry[], id: string): Recor
 function normalizeEnvironmentName(value: string | undefined): string {
   const normalized = (value ?? 'local').trim().toLowerCase();
   return normalized || 'local';
+}
+
+function resolveCorsOrigins(configured: string[] | false | undefined): string[] | false {
+  if (configured === false) return false;
+  if (Array.isArray(configured)) {
+    const origins = configured.map((origin) => origin.trim()).filter(Boolean);
+    return origins.length > 0 ? origins : false;
+  }
+  const raw = process.env.AINS_CORS_ORIGINS;
+  if (!raw) return false;
+  const origins = raw
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  return origins.length > 0 ? origins : false;
 }
 
 function normalizeSweepIntervalMs(value: number | false | undefined): number {
@@ -216,9 +242,6 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     capabilities: unknown[],
     options?: { releaseId?: string; build?: string },
   ) => ReleaseManifest;
-  const defaultLocalWorkerIdentity = orchestrationEntry.defaultLocalWorkerIdentity as (
-    env?: NodeJS.ProcessEnv,
-  ) => LocalWorkerIdentityConfig;
   const workflowContextForResponse = orchestrationEntry.workflowContextForResponse as (definition: { id: string; version: number }) => unknown;
 
   const environment = normalizeEnvironmentName(options.environment ?? process.env.AINS_ENVIRONMENT);
@@ -264,15 +287,12 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
   });
   const serviceCatalog = loadServiceDescriptions(assets.serviceDirs);
   const releases = options.releases ?? [buildLocalReleaseManifest(capabilities.list())];
-  const workerIdentity =
-    options.workerIdentity ?? defaultLocalWorkerIdentity(process.env);
   const sessions = new WorkerSessionServiceCtor({
     db,
     contracts,
     capabilities,
     environment,
     now: options.now,
-    identity: workerIdentity,
     releases,
     policies,
     runtime,
@@ -287,21 +307,29 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     sessions,
   });
 
+  const auth = createAuthTokenService({
+    secret: resolveAuthSecret(options.authSecret),
+    now: options.now,
+  });
   const app = Fastify({ logger: options.logger ?? false });
+  installAuthContext(app, auth);
   await app.register(cors, {
-    origin: true,
-    allowedHeaders: [
-      'content-type',
-      'x-tenant-id',
-      'x-app-id',
-      'x-user-id',
-      'x-worker-principal',
-      'x-worker-token',
-      'authorization',
-    ],
+    origin: resolveCorsOrigins(options.corsOrigins),
+    allowedHeaders: ['content-type', 'authorization'],
     methods: ['GET', 'POST', 'PUT', 'OPTIONS'],
   });
   installHttpErrorHandler(app);
+
+  const webConfig = {
+    apiBaseUrl: options.apiBaseUrl ?? process.env.AINS_API_BASE_URL ?? '',
+    ...(options.webAuthToken ? { authToken: options.webAuthToken } : {}),
+  };
+  app.get('/config.js', async (_request, reply) => {
+    reply
+      .type('application/javascript; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .send(`window.__AINS_CONFIG__ = ${JSON.stringify(webConfig)};\n`);
+  });
 
   app.get('/api/health', async () => ({
     ok: true,
@@ -457,6 +485,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     policies,
     management,
     environment,
+    auth,
     close,
   };
 }

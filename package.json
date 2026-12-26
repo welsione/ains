@@ -27,7 +27,7 @@
     "typecheck:web": "tsc -p foundation/config/tsconfig.web.json",
     "typecheck:server": "tsc -p foundation/config/tsconfig.server.json",
     "typecheck:worker": "tsc -p foundation/config/tsconfig.worker.json",
-    "typecheck:test": "tsc -p foundation/config/tsconfig.test.json",
+    "typecheck:test": "node foundation/development/checks/typecheck.mjs test",
     "test:codegen": "node --import tsx --test tests/codegen/*.test.ts",
     "test:module": "node foundation/development/checks/module-test-runner.mjs",
     "test:s01": "node --import tsx tools/flash/S01.probe.mjs",
