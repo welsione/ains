@@ -8,7 +8,11 @@ import Fastify from 'fastify';
 import { ContractRegistry } from '../../foundation/runtime/contracts/schema-registry.ts';
 import { executionContractDigest, fullContractDigest } from '../../foundation/runtime/contracts/digest.ts';
 import { openDatabaseConnection } from '../../foundation/runtime/server/database.ts';
-import { installHttpErrorHandler } from '../../foundation/runtime/server/http.ts';
+import {
+  createAuthTokenService,
+  installAuthContext,
+  installHttpErrorHandler,
+} from '../../foundation/runtime/server/http.ts';
 import {
   CapabilityRegistry,
   buildServiceNodes,
@@ -67,18 +71,31 @@ function defaultIdentity(): LocalWorkerIdentityConfig {
   };
 }
 
+const auth = createAuthTokenService({ secret: 'v12-b3-test-secret' });
+const knownTokens: Record<string, string> = {
+  'token-a': 'worker-a',
+  'token-b': 'worker-b',
+  'token-c': 'worker-c',
+  'token-d': 'worker-d',
+};
 function workerHeaders(
   principal = 'worker-a',
   token = 'token-a',
   tenantId = 't1',
   appId = 'a1',
 ): Record<string, string> {
+  if (knownTokens[token] !== principal) {
+    return { 'content-type': 'application/json', authorization: `Bearer ${token}` };
+  }
   return {
     'content-type': 'application/json',
-    'x-tenant-id': tenantId,
-    'x-app-id': appId,
-    'x-worker-principal': principal,
-    'x-worker-token': token,
+    ...auth.authHeaders({
+      sub: principal,
+      principalId: principal,
+      tenantId,
+      appId,
+      roles: ['worker'],
+    }),
   };
 }
 
@@ -224,6 +241,7 @@ function fixture(
     releases,
   });
   const app = Fastify({ logger: false });
+  installAuthContext(app, auth);
   installHttpErrorHandler(app);
   registerGovernanceRoutes(app, {
     capabilities,
@@ -492,21 +510,15 @@ test('A03 会话注册整批拒绝非法绑定、错误摘要和未授权引用�
     { payload: { ...valid, releaseId: 'unknown-release' }, status: 403, code: 'RELEASE_NOT_AUTHORIZED' },
     {
       payload: valid,
-      headers: { ...workerHeaders(), 'x-worker-token': 'wrong-token' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer wrong-token' },
       status: 401,
-      code: 'WORKER_UNAUTHENTICATED',
+      code: 'AUTH_INVALID_TOKEN',
     },
     {
       payload: valid,
-      headers: {
-        'content-type': 'application/json',
-        'x-tenant-id': 't9',
-        'x-app-id': 'a9',
-        'x-worker-principal': 'worker-a',
-        'x-worker-token': 'token-a',
-      },
-      status: 403,
-      code: 'WORKER_SCOPE_FORBIDDEN',
+      headers: { 'content-type': 'application/json' },
+      status: 401,
+      code: 'AUTH_REQUIRED',
     },
   ];
   for (const item of invalid) {
@@ -520,7 +532,8 @@ test('A03 会话注册整批拒绝非法绑定、错误摘要和未授权引用�
   const rejections = h.db
     .prepare("SELECT COUNT(*) AS count FROM management_events WHERE type IN ('session.registration_rejected', 'worker.auth_rejected')")
     .get() as { count: number };
-  assert.ok(rejections.count >= invalid.length);
+  const registrationRejections = invalid.filter((item) => item.status !== 401).length;
+  assert.ok(rejections.count >= registrationRejections);
 
   const accepted = await h.register({
     ...valid,
@@ -906,23 +919,18 @@ test('A14 跨租户、跨应用与冒名会话均被拒绝且审计可查', asyn
   const noAuth = await h.app.inject({
     method: 'PUT',
     url: `/api/v2/worker-sessions/${registered.sessionId}/heartbeat`,
-    headers: {
-      'content-type': 'application/json',
-      'x-tenant-id': 't1',
-      'x-app-id': 'a1',
-    },
+    headers: { 'content-type': 'application/json' },
     payload: { generation: 1, seq: 2, freeSlots: 1 },
   });
   assert.equal(noAuth.statusCode, 401);
-  assert.equal(noAuth.json().code, 'WORKER_UNAUTHENTICATED');
+  assert.equal(noAuth.json().code, 'AUTH_REQUIRED');
 
-  const wrongTenantHeader = await h.heartbeat(
+  const wrongTenant = await h.heartbeat(
     registered.sessionId,
     { generation: 1, seq: 2, freeSlots: 1 },
     workerHeaders('worker-a', 'token-a', 't2', 'a1'),
   );
-  assert.equal(wrongTenantHeader.statusCode, 403);
-  assert.equal(wrongTenantHeader.json().code, 'WORKER_SCOPE_FORBIDDEN');
+  assert.equal(wrongTenant.statusCode, 404);
 
   const impersonated = await h.heartbeat(
     registered.sessionId,
@@ -973,11 +981,30 @@ test('A14 跨租户、跨应用与冒名会话均被拒绝且审计可查', asyn
   assert.ok(!auditText.includes('token-c'));
 });
 
-test('A14 未启用本地模拟身份时默认拒绝 Worker 注册', async (t) => {
+test('A14 没有有效签名 Worker 令牌时默认拒绝注册', async (t) => {
   const h = fixture(t, { identity: { mode: 'local', principals: [] } });
-  const response = await h.register(h.registration());
-  assert.equal(response.statusCode, 401);
-  assert.equal(response.json().code, 'WORKER_UNAUTHENTICATED');
+  const missing = await h.register(h.registration(), {
+    'content-type': 'application/json',
+  });
+  assert.equal(missing.statusCode, 401);
+  assert.equal(missing.json().code, 'AUTH_REQUIRED');
+  const invalid = await h.register(h.registration(), {
+    'content-type': 'application/json',
+    authorization: 'Bearer wrong-token',
+  });
+  assert.equal(invalid.statusCode, 401);
+  assert.equal(invalid.json().code, 'AUTH_INVALID_TOKEN');
+  const userOnly = await h.register(
+    h.registration(),
+    auth.authHeaders({
+      sub: 'viewer',
+      tenantId: 't1',
+      appId: 'a1',
+      roles: ['user'],
+    }),
+  );
+  assert.equal(userOnly.statusCode, 403);
+  assert.equal(userOnly.json().code, 'WORKER_FORBIDDEN');
   assert.equal(h.counts().sessions, 0);
 });
 

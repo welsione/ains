@@ -8,6 +8,10 @@ import Fastify from 'fastify';
 import { ContractRegistry } from '../../foundation/runtime/contracts/schema-registry.ts';
 import { openDatabaseConnection } from '../../foundation/runtime/server/database.ts';
 import {
+  createAuthTokenService,
+  installAuthContext,
+} from '../../foundation/runtime/server/http.ts';
+import {
   CapabilityRegistry,
   createHeartbeatStore,
   ensureGovernanceSchema,
@@ -28,10 +32,14 @@ const ordersDir = path.join(root, 'examples/order-analysis/modules/orders/contra
 const realCapabilitiesDir = path.join(ordersDir, 'capabilities');
 const headers = {
   'content-type': 'application/json',
-  'x-tenant-id': 'count-tenant',
-  'x-app-id': 'count-app',
-  'x-user-id': 'count-user',
+  ...createAuthTokenService({ secret: 'governance-counts-test-secret' }).authHeaders({
+    sub: 'count-user',
+    tenantId: 'count-tenant',
+    appId: 'count-app',
+    roles: ['user'],
+  }),
 };
+const auth = createAuthTokenService({ secret: 'governance-counts-test-secret' });
 
 function fixture(t: test.TestContext, mutateSecondVersion?: (contract: Record<string, unknown>) => Record<string, unknown>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ains-governance-counts-'));
@@ -64,6 +72,7 @@ function fixture(t: test.TestContext, mutateSecondVersion?: (contract: Record<st
   const taskStats = createTaskStatsProvider(db);
   const runtime = new WorkflowRuntime({ db, registry, contracts, capabilities, heartbeatStore });
   const app = Fastify({ logger: false });
+  installAuthContext(app, auth);
   registerGovernanceRoutes(app, {
     capabilities,
     taskStats,
@@ -122,8 +131,24 @@ test('service counts: one task counts once when two versions share a capability 
 
   startOrder(runtime, 'ORDER-OTHER-APP', { ...context, appId: 'other-app' });
   startOrder(runtime, 'ORDER-OTHER-TENANT', { ...context, tenantId: 'other-tenant' });
-  assert.equal((await nodesFor(app, { ...headers, 'x-app-id': 'other-app' })).summary.activeTasks, 1);
-  assert.equal((await nodesFor(app, { ...headers, 'x-tenant-id': 'other-tenant' })).summary.activeTasks, 1);
+  assert.equal(
+    (await nodesFor(app, auth.authHeaders({
+      sub: 'count-user',
+      tenantId: 'count-tenant',
+      appId: 'other-app',
+      roles: ['user'],
+    }))).summary.activeTasks,
+    1,
+  );
+  assert.equal(
+    (await nodesFor(app, auth.authHeaders({
+      sub: 'count-user',
+      tenantId: 'other-tenant',
+      appId: 'count-app',
+      roles: ['user'],
+    }))).summary.activeTasks,
+    1,
+  );
   assert.deepEqual(await snapshot(), { crawler: 0, total: 0 });
 
   const first = startOrder(runtime, 'ORDER-1', context);

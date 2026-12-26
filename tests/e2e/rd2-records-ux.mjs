@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   createRecorder,
+  fetchAuthHeaders,
   launchChrome,
   loadRecordModel,
   startTempServer,
@@ -119,17 +120,18 @@ try {
   child = started.child;
   const address = started.address;
   report.evidence.address = address;
+  const authHeaders = await fetchAuthHeaders(address);
   const apiBase = address + '/api/records/customer';
 
   const apiList = async (q = '') => {
-    const response = await fetch(`${apiBase}?page=1&q=${encodeURIComponent(q)}`);
+    const response = await fetch(`${apiBase}?page=1&q=${encodeURIComponent(q)}`, { headers: authHeaders });
     assert.equal(response.status, 200, '列表 API 应成功');
     return (await response.json()).data;
   };
   const apiCreate = async (values) => {
     const response = await fetch(apiBase, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...authHeaders },
       body: JSON.stringify(values),
     });
     const body = await response.json();
@@ -139,7 +141,7 @@ try {
   const apiUpdate = async (id, revision, values) => {
     const response = await fetch(`${apiBase}/${id}/update`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...authHeaders },
       body: JSON.stringify({ revision, values }),
     });
     const body = await response.json();
@@ -468,8 +470,8 @@ try {
       afterDelete.items[0].values[cityKey] === '苏州',
     JSON.stringify(afterDelete),
   );
-  check('目标记录 API 返回 404', (await fetch(`${apiBase}/${firstRecord.id}`)).status === 404);
-  const remainingResponse = await fetch(`${apiBase}/${secondRecord.id}`);
+  check('目标记录 API 返回 404', (await fetch(`${apiBase}/${firstRecord.id}`, { headers: authHeaders })).status === 404);
+  const remainingResponse = await fetch(`${apiBase}/${secondRecord.id}`, { headers: authHeaders });
   const remaining = (await remainingResponse.json()).data;
   check(
     '未删除的同名记录保持原值',

@@ -244,6 +244,7 @@ export class WorkerSessionService {
         contracts: this.contracts,
         capabilities: this.capabilities,
         environment: this.environment,
+        notifier: this.notifier,
         now: this.now,
       });
   }
@@ -1839,7 +1840,11 @@ export class WorkerSessionService {
   }
 
 
-  onlineRefs(context: TenantContext): string[] {
+  onlineWorkers(context: TenantContext): Array<{
+    workerId: string;
+    lastSeenAt: string;
+    refs: string[];
+  }> {
     const nowMs = this.now().getTime();
     const rows = this.db
       .prepare(
@@ -1847,12 +1852,30 @@ export class WorkerSessionService {
          WHERE environment = ? AND tenant_id = ? AND app_id = ? AND status = 'ACTIVE'`,
       )
       .all(this.environment, context.tenantId, context.appId) as unknown as SessionRow[];
-    const refs = new Set<string>();
+    const workers: Array<{
+      workerId: string;
+      lastSeenAt: string;
+      refs: string[];
+    }> = [];
     for (const row of rows) {
       if (this.runtimeOf(row, nowMs).state !== 'ONLINE') continue;
-      for (const binding of this.bindingsForSession(row.session_id)) {
-        if (binding.readiness === 'READY') refs.add(binding.ref);
-      }
+      const refs = this.bindingsForSession(row.session_id)
+        .filter((binding) => binding.readiness === 'READY')
+        .map((binding) => binding.ref)
+        .sort();
+      workers.push({
+        workerId: row.instance_id,
+        lastSeenAt: row.last_seen_at ?? row.registered_at,
+        refs,
+      });
+    }
+    return workers;
+  }
+
+  onlineRefs(context: TenantContext): string[] {
+    const refs = new Set<string>();
+    for (const worker of this.onlineWorkers(context)) {
+      for (const ref of worker.refs) refs.add(ref);
     }
     return Array.from(refs).sort();
   }

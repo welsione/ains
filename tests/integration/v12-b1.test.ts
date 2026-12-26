@@ -8,6 +8,10 @@ import Fastify from 'fastify';
 import { ContractRegistry } from '../../foundation/runtime/contracts/schema-registry.ts';
 import { openDatabaseConnection } from '../../foundation/runtime/server/database.ts';
 import {
+  createAuthTokenService,
+  installAuthContext,
+} from '../../foundation/runtime/server/http.ts';
+import {
   CapabilityRegistry,
   createHeartbeatStore,
   ensureGovernanceSchema,
@@ -29,11 +33,15 @@ import { createSessionHandle } from './v2-session-helper.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const ordersDir = path.join(root, 'examples/order-analysis/modules/orders/contracts');
+const auth = createAuthTokenService({ secret: 'v12-b1-test-secret' });
 const headers = {
   'content-type': 'application/json',
-  'x-tenant-id': 'stats-tenant',
-  'x-app-id': 'stats-app',
-  'x-user-id': 'stats-user',
+  ...auth.authHeaders({
+    sub: 'stats-user',
+    tenantId: 'stats-tenant',
+    appId: 'stats-app',
+    roles: ['user'],
+  }),
 };
 const context = { tenantId: 'stats-tenant', appId: 'stats-app', userId: 'stats-user' };
 const T0 = '2026-12-24T00:00:00.000Z';
@@ -210,6 +218,7 @@ function fixture(t: test.TestContext, options: { secondOwner?: string } = {}) {
       bootId: 'b1-boot',
     });
   const app = Fastify({ logger: false });
+  installAuthContext(app, auth);
   registerGovernanceRoutes(app, {
     capabilities,
     taskStats,
@@ -312,8 +321,24 @@ test('A02 空队列、跨作用域与同键两版本按精确版本互斥计数'
   assertCounts(version(crawler, 'crawler.fetch@1'), { queuedTasks: 1, activeTasks: 1 });
   assertCounts(version(crawler, 'crawler.fetch@2'), {});
   assertCounts(data.summary, { queuedTasks: 1, activeTasks: 1 });
-  assert.equal((await services(h.app, { ...headers, 'x-app-id': 'other-app' })).summary.activeTasks, 1);
-  assert.equal((await services(h.app, { ...headers, 'x-tenant-id': 'other-tenant' })).summary.activeTasks, 1);
+  assert.equal(
+    (await services(h.app, auth.authHeaders({
+      sub: 'stats-user',
+      tenantId: 'stats-tenant',
+      appId: 'other-app',
+      roles: ['user'],
+    }))).summary.activeTasks,
+    1,
+  );
+  assert.equal(
+    (await services(h.app, auth.authHeaders({
+      sub: 'stats-user',
+      tenantId: 'other-tenant',
+      appId: 'stats-app',
+      roles: ['user'],
+    }))).summary.activeTasks,
+    1,
+  );
 
   start(h.runtime, 'ORDER-V3', 3);
   data = await services(h.app);

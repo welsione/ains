@@ -13,15 +13,23 @@ import {
   type CatalogWorkflowSource,
 } from '../backend/public.ts';
 import { openDatabaseConnection } from '../../../foundation/runtime/server/database.ts';
+import {
+  createAuthTokenService,
+  installAuthContext,
+} from '../../../foundation/runtime/server/http.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../..');
 const ordersDir = path.join(root, 'examples/order-analysis/modules/orders/contracts');
+const auth = createAuthTokenService({ secret: 'governance-routes-test-secret' });
 const headers = {
   'content-type': 'application/json',
-  'x-tenant-id': 'route-tenant',
-  'x-app-id': 'route-app',
-  'x-user-id': 'route-user',
+  ...auth.authHeaders({
+    sub: 'route-user',
+    tenantId: 'route-tenant',
+    appId: 'route-app',
+    roles: ['user'],
+  }),
 };
 
 test('governance routes serve service nodes and catalog through an injected host', async () => {
@@ -71,6 +79,7 @@ test('governance routes serve service nodes and catalog through an injected host
   ];
   const workflows: CatalogWorkflowSource = { list: () => workflowDefinitions };
   const app = Fastify({ logger: false });
+  installAuthContext(app, auth);
   registerGovernanceRoutes(app, {
     capabilities,
     taskStats,
@@ -96,7 +105,15 @@ test('governance routes serve service nodes and catalog through an injected host
     const other = await app.inject({
       method: 'GET',
       url: '/api/service-nodes',
-      headers: { ...headers, 'x-tenant-id': 'other-tenant' },
+      headers: {
+        ...headers,
+        ...auth.authHeaders({
+          sub: 'route-user',
+          tenantId: 'other-tenant',
+          appId: 'route-app',
+          roles: ['user'],
+        }),
+      },
     });
     assert.equal(other.json().data.summary.activeTasks, 0);
 

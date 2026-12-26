@@ -358,10 +358,27 @@ function pickSearchValue(model, values) {
   return { field, text };
 }
 
+const authTokensByOrigin = new Map();
+async function authTokenFor(apiBase) {
+  const origin = new URL(apiBase).origin;
+  if (authTokensByOrigin.has(origin)) return authTokensByOrigin.get(origin);
+  const response = await fetch(`${origin}/config.js`, { signal: AbortSignal.timeout(15000) });
+  const text = await response.text();
+  const match = /window\.__AINS_CONFIG__\s*=\s*(\{[\s\S]*?\});/.exec(text);
+  const token = match && JSON.parse(match[1]).authToken ? JSON.parse(match[1]).authToken : '';
+  authTokensByOrigin.set(origin, token);
+  return token;
+}
+
 async function apiRequest(apiBase, method, pathname, payload) {
+  const authToken = await authTokenFor(apiBase);
+  const headers = {
+    ...(authToken ? { authorization: `Bearer ${authToken}` } : {}),
+    ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
+  };
   const response = await fetch(apiBase + pathname, {
     method,
-    headers: payload === undefined ? {} : { 'content-type': 'application/json' },
+    headers,
     body: payload === undefined ? undefined : JSON.stringify(payload),
     signal: AbortSignal.timeout(15000),
   });

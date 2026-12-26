@@ -223,6 +223,19 @@ export function registerOrchestrationRoutes(
     return ok(processSummary(process));
   });
 
+  app.post('/api/v2/reconciliation/:itemId/resolve', async (request) => {
+    const context = contextFromRequest(request);
+    requireOperator(context);
+    const { itemId } = request.params as { itemId: string };
+    return ok(
+      runtime.reconcileItem(
+        context,
+        itemId,
+        requestBody(request) as unknown as ReconcileItemInput,
+      ),
+    );
+  });
+
   if (sessions) {
     app.post('/api/v2/worker-sessions', async (request) => {
       const worker = authenticateWorker(sessions, request);
@@ -354,19 +367,6 @@ export function registerOrchestrationRoutes(
           row.state === 'QUEUED' && !queueExpired ? null : (error?.code ?? null),
         lastDiagnosis,
       });
-    });
-
-    app.post('/api/v2/reconciliation/:itemId/resolve', async (request) => {
-      const context = contextFromRequest(request);
-      requireOperator(context);
-      const { itemId } = request.params as { itemId: string };
-      return ok(
-        runtime.reconcileItem(
-          context,
-          itemId,
-          requestBody(request) as unknown as ReconcileItemInput,
-        ),
-      );
     });
 
     app.get('/api/v2/reconciliation', async (request) => {

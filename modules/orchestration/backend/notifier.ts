@@ -14,6 +14,7 @@ interface Waiter {
 export class TaskQueueNotifier {
   private closed = false;
   private readonly waiters = new Map<string, Set<Waiter>>();
+  private readonly delayed = new Set<ReturnType<typeof setTimeout>>();
 
   private key(tenantId: string, appId: string): string {
     return `${tenantId}:${appId}`;
@@ -28,6 +29,20 @@ export class TaskQueueNotifier {
     for (const waiter of Array.from(pending)) {
       waiter.settle('notified');
     }
+  }
+
+  notifyAt(tenantId: string, appId: string, delayMs: number): void {
+    if (this.closed) return;
+    if (!(delayMs > 0)) {
+      this.notify(tenantId, appId);
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.delayed.delete(timer);
+      this.notify(tenantId, appId);
+    }, Math.floor(delayMs));
+    timer.unref?.();
+    this.delayed.add(timer);
   }
 
   waitForWork(
@@ -70,7 +85,6 @@ export class TaskQueueNotifier {
 
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
       timer = setTimeout(() => settle('timeout'), Math.floor(waitMs));
-      timer.unref?.();
 
       let pending = this.waiters.get(key);
       if (!pending) {
@@ -84,6 +98,8 @@ export class TaskQueueNotifier {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    for (const timer of this.delayed) clearTimeout(timer);
+    this.delayed.clear();
     const scopes = Array.from(this.waiters.values());
     this.waiters.clear();
     for (const pending of scopes) {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,6 +86,7 @@ delete env.AINS_APP_ROOT;
 delete env.AINS_MODULE_MANIFEST;
 env.DEMO_DB = path.join(tmpdir, 'demo.sqlite');
 env.DEMO_DATA_DIR = path.join(tmpdir, 'data');
+env.AINS_AUTH_SECRET = randomBytes(32).toString('hex');
 env.PLATFORM_URL = `http://127.0.0.1:${port}`;
 env.E2E_BASE_URL = `http://127.0.0.1:${port}`;
 

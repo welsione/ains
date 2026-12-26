@@ -50,6 +50,16 @@ export async function launchChrome() {
   return { browser, executablePath, version: browser.version() };
 }
 
+export async function fetchAuthHeaders(address) {
+  const response = await fetch(`${address}/config.js`);
+  assert.equal(response.status, 200, 'config.js 应可访问');
+  const match = /window\.__AINS_CONFIG__\s*=\s*(\{[\s\S]*?\});/.exec(await response.text());
+  assert.ok(match, 'config.js 应暴露 window.__AINS_CONFIG__');
+  const token = JSON.parse(match[1]).authToken;
+  assert.ok(token, 'config.js 应包含本地鉴权令牌');
+  return { authorization: `Bearer ${token}` };
+}
+
 export async function startTempServer(appRoot, tempDir) {
   const child = fork(path.join(appRoot, 'apps/server/src/main.ts'), [], {
     cwd: appRoot,

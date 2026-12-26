@@ -9,7 +9,11 @@ import Fastify from 'fastify';
 import { ContractRegistry } from '../../foundation/runtime/contracts/schema-registry.ts';
 import { executionContractDigest } from '../../foundation/runtime/contracts/digest.ts';
 import { openDatabaseConnection } from '../../foundation/runtime/server/database.ts';
-import { installHttpErrorHandler } from '../../foundation/runtime/server/http.ts';
+import {
+  createAuthTokenService,
+  installAuthContext,
+  installHttpErrorHandler,
+} from '../../foundation/runtime/server/http.ts';
 import {
   CapabilityRegistry,
   buildServiceNodes,
@@ -63,18 +67,30 @@ function defaultIdentity(): LocalWorkerIdentityConfig {
   };
 }
 
+const auth = createAuthTokenService({ secret: 'v12-b4-test-secret' });
+const knownTokens: Record<string, string> = {
+  'token-a': 'worker-a',
+  'token-b': 'worker-b',
+  'token-c': 'worker-c',
+};
 function workerHeaders(
   principal = 'worker-a',
   token = 'token-a',
   tenantId = 't1',
   appId = 'a1',
 ): Record<string, string> {
+  if (knownTokens[token] !== principal) {
+    return { 'content-type': 'application/json', authorization: `Bearer ${token}` };
+  }
   return {
     'content-type': 'application/json',
-    'x-tenant-id': tenantId,
-    'x-app-id': appId,
-    'x-worker-principal': principal,
-    'x-worker-token': token,
+    ...auth.authHeaders({
+      sub: principal,
+      principalId: principal,
+      tenantId,
+      appId,
+      roles: ['worker'],
+    }),
   };
 }
 
@@ -201,6 +217,7 @@ function fixture(
     releases,
   });
   const app = Fastify({ logger: false });
+  installAuthContext(app, auth);
   installHttpErrorHandler(app);
   registerGovernanceRoutes(app, {
     capabilities,
@@ -616,7 +633,8 @@ test('A07 两个独立连接并发轮询同一执行位只有一个成功', asyn
   assert.equal(eventsOf(h.db, 'task.leased').length, 1);
   assert.equal(
     (h.db.prepare("SELECT COUNT(*) AS count FROM request_receipts WHERE action = 'session.poll'").get() as { count: number }).count,
-    2,
+    1,
+    'only the winning lease poll persists a request receipt',
   );
 });
 
@@ -1043,15 +1061,14 @@ test('A14 新协议领取与回报跨域、冒名与旧路径拒绝且凭证不�
   const legacyReport = await h.app.inject({
     method: 'POST',
     url: `/api/tasks/${task.id}/report`,
-    headers: { ...workerHeaders(), 'x-user-id': 'old-worker' },
+    headers: workerHeaders(),
     payload: {
       attempt: task.attempt,
       status: 'SUCCEEDED',
       output: { contentRef: 'object://demo-content/b4/iso.html' },
     },
   });
-  assert.equal(legacyReport.statusCode, 409);
-  assert.equal(legacyReport.json().code, 'SESSION_BOUND_TASK');
+  assert.equal(legacyReport.statusCode, 404);
 
   assert.equal(
     (h.db.prepare('SELECT state FROM tasks WHERE id = ?').get(task.id) as { state: string }).state,

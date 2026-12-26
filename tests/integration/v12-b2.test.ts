@@ -7,7 +7,11 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import { ContractRegistry } from '../../foundation/runtime/contracts/schema-registry.ts';
 import { openDatabaseConnection } from '../../foundation/runtime/server/database.ts';
-import { installHttpErrorHandler } from '../../foundation/runtime/server/http.ts';
+import {
+  createAuthTokenService,
+  installAuthContext,
+  installHttpErrorHandler,
+} from '../../foundation/runtime/server/http.ts';
 import {
   CapabilityRegistry,
   buildServiceNodes,
@@ -32,11 +36,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const ordersDir = path.join(root, 'examples/order-analysis/modules/orders/contracts');
 const T0 = '2026-12-24T00:00:00.000Z';
+const auth = createAuthTokenService({ secret: 'v12-b2-test-secret' });
 const headers = {
   'content-type': 'application/json',
-  'x-tenant-id': 'b2-tenant',
-  'x-app-id': 'b2-app',
-  'x-user-id': 'b2-user',
+  ...auth.authHeaders({
+    sub: 'b2-user',
+    tenantId: 'b2-tenant',
+    appId: 'b2-app',
+    roles: ['user'],
+  }),
 };
 const context = { tenantId: 'b2-tenant', appId: 'b2-app', userId: 'b2-user' };
 
@@ -189,6 +197,7 @@ function fixture(t: test.TestContext) {
     releases,
   });
   const app = Fastify({ logger: false });
+  installAuthContext(app, auth);
   installHttpErrorHandler(app);
   registerGovernanceRoutes(app, {
     capabilities,
@@ -232,27 +241,12 @@ function fixture(t: test.TestContext) {
     db.close();
   });
 
-  async function pollRaw(payload: Record<string, unknown>, workerHeaders = headers) {
-    return app.inject({
-      method: 'POST',
-      url: '/api/tasks/poll',
-      headers: workerHeaders,
-      payload,
+  function pollLegacy(workerId: string, taskTypes: unknown) {
+    return runtime.pollTask({
+      workerId,
+      taskTypes: taskTypes as string[],
+      context,
     });
-  }
-
-  async function poll(workerId: string, taskTypes: unknown) {
-    const response = await pollRaw({ workerId, taskTypes } as Record<string, unknown>);
-    assert.equal(response.statusCode, 200, response.body);
-    return response.json().data.task as {
-      id: string;
-      processId: string;
-      stepId: string;
-      taskType: string;
-      capabilityKey: string | null;
-      capabilityVersion: number | null;
-      attempt: number;
-    } | null;
   }
 
   function sessionHandle(workerId: string, refs: string[]) {
@@ -276,8 +270,7 @@ function fixture(t: test.TestContext) {
     sessions,
     heartbeatStore,
     registry,
-    pollRaw,
-    poll,
+    pollLegacy,
     sessionHandle,
     nowIso: () => clock.toISOString(),
     advance(ms: number) {
@@ -315,10 +308,9 @@ async function submitLegacyFlow(
   orderId = 'LEGACY-1',
 ) {
   const process = h.start(orderId, 1);
-  const poll = async () => {
-    const response = await h.pollRaw({ workerId: 'legacy-worker', taskTypes: ['scrape', 'analyze', 'persist'] });
-    assert.equal(response.statusCode, 200);
-    return response.json().data.task as {
+  const poll = () => {
+    const task = h.pollLegacy('legacy-worker', ['scrape', 'analyze', 'persist']);
+    return task as {
       id: string;
       stepId: string;
       taskType: string;
@@ -326,7 +318,7 @@ async function submitLegacyFlow(
       attempt: number;
     } | null;
   };
-  const scrape = await poll();
+  const scrape = poll();
   assert.ok(scrape);
   assert.equal(scrape.taskType, 'scrape');
   assert.equal(scrape.capabilityKey, null);
@@ -335,7 +327,7 @@ async function submitLegacyFlow(
     { attempt: scrape.attempt, status: 'SUCCEEDED', output: scrapeOutput },
     context,
   );
-  const analyze = await poll();
+  const analyze = poll();
   assert.ok(analyze);
   assert.equal(analyze.taskType, 'analyze');
   h.runtime.reportTask(
@@ -343,7 +335,7 @@ async function submitLegacyFlow(
     { attempt: analyze.attempt, status: 'SUCCEEDED', output: analyzeOutput },
     context,
   );
-  const persist = await poll();
+  const persist = poll();
   assert.ok(persist);
   assert.equal(persist.taskType, 'persist');
   h.runtime.reportTask(
@@ -380,8 +372,8 @@ test('A01 同名能力两版本并存时按精确 key@version 领取并跳过不
     'a v1-only worker must not claim the @2 task',
   );
 
-  // The legacy route never claims capability-bound tasks, even with the bare alias.
-  const bare = await h.poll('bare-worker', ['crawler.fetch']);
+  // The legacy runtime poll never claims capability-bound tasks, even with the bare alias.
+  const bare = h.pollLegacy('bare-worker', ['crawler.fetch']);
   assert.equal(bare, null);
   assert.equal(taskRows(h.db).find((row) => row.capability_version === 2)?.state, 'QUEUED');
 
@@ -440,9 +432,12 @@ test('A03 非法任务声明整批拒绝且不改变心跳和任务', async (t) 
     { workerId: 'bad-worker', taskTypes: ['crawler.fetch@1', 'not-a-ref'] },
   ];
   for (const payload of invalidPayloads) {
-    const response = await h.pollRaw(payload);
-    assert.equal(response.statusCode, 400, `expected 400 for ${JSON.stringify(payload)}: ${response.body}`);
-    assert.ok(response.json().code, 'error response must carry a code');
+    assert.throws(
+      () => h.pollLegacy(String(payload.workerId), payload.taskTypes),
+      (error: unknown) =>
+        error instanceof Error && (error as { status?: number }).status === 400,
+      `expected 400 for ${JSON.stringify(payload)}`,
+    );
   }
   assert.deepEqual(taskRows(h.db), beforeRows, 'invalid polls must not change tasks');
   assert.equal(
@@ -477,8 +472,8 @@ test('A03 旧裸 key 不领取能力任务且契约摘要不一致时跳过候�
   h.advance(1000);
   const v2Process = h.start('ORDER-V2-SECOND', 2);
 
-  assert.equal(await h.poll('alias-worker', ['crawler.fetch']), null);
-  assert.equal(await h.poll('alias-worker', ['crawler.fetch@1']), null);
+  assert.equal(h.pollLegacy('alias-worker', ['crawler.fetch']), null);
+  assert.equal(h.pollLegacy('alias-worker', ['crawler.fetch@1']), null);
   assert.ok(
     taskRows(h.db).every((row) => row.state === 'QUEUED'),
     'legacy poll must not claim capability tasks with bare or full refs',

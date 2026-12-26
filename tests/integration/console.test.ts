@@ -12,7 +12,7 @@ import { startConsole } from '../../apps/server/src/console.js';
 import type { ProcessDetail, Snapshot } from '../../foundation/console/contracts/snapshot.js';
 
 const token = randomBytes(32).toString('base64url');
-const headers = { authorization: 'Bearer ' + token, 'x-tenant-id': 'other', 'x-app-id': 'other' };
+const headers = { authorization: 'Bearer ' + token };
 async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
   await once(server, 'listening');

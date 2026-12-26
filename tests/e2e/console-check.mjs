@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -18,11 +18,54 @@ await once(server, 'close');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ains-console-check-'));
 let token = kind === 'source' ? undefined : randomBytes(32).toString('base64url');
 let tokenFile;
+const authSecret = randomBytes(32).toString('hex');
+const tenantId = 'demo-tenant';
+const appId = 'demo-app';
+function stableJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
+}
+function executionDigest(contract) {
+  const selected = {
+    key: contract.key,
+    version: contract.version,
+    permissions: contract.permissions,
+    effects: contract.effects,
+    resources: contract.resources ?? null,
+    inputSchema: contract.inputSchema,
+    outputSchema: contract.outputSchema,
+    errors: contract.errors,
+  };
+  return createHash('sha256').update(stableJson(selected)).digest('hex');
+}
+function authHeaders(sub, roles, extra = {}) {
+  const claims = {
+    sub,
+    ...extra,
+    tenantId,
+    appId,
+    roles,
+    iat: Math.floor(Date.now() / 1000),
+  };
+  const payload = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
+  const signingInput = `ains1.${payload}`;
+  const signature = createHmac('sha256', authSecret).update(signingInput).digest('base64url');
+  return { authorization: `Bearer ${signingInput}.${signature}` };
+}
+function capabilityDir(workDir) {
+  const candidates = [
+    path.join(workDir, 'examples/order-analysis/modules/orders/contracts/capabilities'),
+    path.join(workDir, 'app/examples/order-analysis/modules/orders/contracts/capabilities'),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
 const child = spawn(process.execPath, kind === 'artifact' ? ['main.js'] : ['--import', 'tsx', 'apps/server/src/main.ts'], {
   cwd, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   env: {
     HOME: process.env.HOME, PATH: process.env.PATH, PORT: '0', HOST: '127.0.0.1',
     AINS_CONSOLE_ENABLED: 'true', AINS_CONSOLE_PORT: String(port), AINS_CONSOLE_TOKEN: token,
+    AINS_AUTH_SECRET: authSecret,
     DEMO_DATA_DIR: dir, DEMO_DB: path.join(dir, 'demo.sqlite'), AINS_SERVE_STATIC: 'false',
   },
 });
@@ -68,22 +111,57 @@ try {
     assert.ok(module.resources.some(r => r.kind === 'schema' && r.fields.includes('city')));
     assert.ok(module.resources.some(r => r.kind === 'route' && r.key.includes('customer')));
   } else {
+    const userHeaders = authHeaders('console-user', ['user']);
+    const workerHeaders = authHeaders('console-worker', ['worker'], { principalId: 'console-worker' });
     const created = await fetch(business + '/api/processes', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: { 'content-type': 'application/json', ...userHeaders },
       body: JSON.stringify({ workflowId: 'scrape-analyze-persist', version: 2, businessKey: 'test-only',
         input: { orderId: 'test-only', sourceUrl: 'https://example.invalid/' } }),
     });
     assert.equal(created.status, 201);
-    const poll = await fetch(business + '/api/tasks/poll', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+    const legacyPoll = await fetch(business + '/api/tasks/poll', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...userHeaders },
       body: JSON.stringify({ workerId: 'worker-01', taskTypes: ['crawler.fetch', 'agent.analyze'] }),
     });
-    assert.equal(poll.status, 200);
-    assert.equal(
-      (await poll.json()).data.task,
-      null,
-      'legacy poll must not claim the v2 capability task',
-    );
+    assert.equal(legacyPoll.status, 404, 'legacy poll route must be removed');
+    const capsDir = capabilityDir(cwd);
+    assert.ok(capsDir, 'demo capability contracts should exist for worker registration');
+    const refs = ['crawler.fetch@1', 'agent.analyze@1'];
+    const bindings = refs.map((ref) => {
+      const [key, version] = ref.split('@');
+      const contract = JSON.parse(
+        fs.readFileSync(path.join(capsDir, `${key}.v${version}.json`), 'utf8'),
+      );
+      return {
+        ref,
+        digestFormat: 'execution-v2',
+        contractDigest: executionDigest(contract),
+      };
+    });
+    const registered = await fetch(business + '/api/v2/worker-sessions', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...workerHeaders },
+      body: JSON.stringify({
+        instanceId: 'console-worker',
+        bootId: 'console-boot',
+        releaseId: 'local-build',
+        maxConcurrency: 1,
+        bindings,
+      }),
+    });
+    const registeredText = await registered.text();
+    assert.equal(registered.status, 200, registeredText);
+    const session = JSON.parse(registeredText).data;
+    const beat = await fetch(business + `/api/v2/worker-sessions/${session.sessionId}/heartbeat`, {
+      method: 'PUT', headers: { 'content-type': 'application/json', ...workerHeaders },
+      body: JSON.stringify({
+        generation: session.generation,
+        seq: 1,
+        freeSlots: 1,
+        bindings: refs.map((ref) => ({ ref, readiness: 'READY' })),
+      }),
+    });
+    const beatText = await beat.text();
+    assert.equal(beat.status, 200, beatText);
     const waitStarted = Date.now();
     let onlineCount = 0;
     while (Date.now() - waitStarted < 8000) {

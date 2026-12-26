@@ -395,8 +395,16 @@ export class WorkflowRuntime {
     this.onTaskEnqueued = options.onTaskEnqueued;
   }
 
-  private notifyTaskQueued(tenantId: string, appId: string): void {
-    this.notifier?.notify(tenantId, appId);
+  private notifyTaskQueued(tenantId: string, appId: string, availableAt?: string): void {
+    if (this.notifier) {
+      const delayMs =
+        availableAt === undefined ? 0 : Date.parse(availableAt) - this.now().getTime();
+      if (Number.isFinite(delayMs) && delayMs > 0) {
+        this.notifier.notifyAt(tenantId, appId, delayMs);
+      } else {
+        this.notifier.notify(tenantId, appId);
+      }
+    }
     this.onTaskEnqueued?.(tenantId, appId);
   }
 
@@ -664,7 +672,7 @@ export class WorkflowRuntime {
       },
       at,
     );
-    this.notifyTaskQueued(process.tenant_id, process.app_id);
+    this.notifyTaskQueued(process.tenant_id, process.app_id, availableAt);
     return { ok: true, taskId };
   }
 

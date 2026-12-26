@@ -213,6 +213,8 @@ function metricsFor(
   const taskStats = createTaskStatsProvider(db);
   const serviceNodes = buildServiceNodes({
     capabilities: root.capabilities, taskStats, heartbeats, context: scope, now,
+    extraOnlineRefs: root.sessions.onlineRefs(scope),
+    extraOnlineWorkers: root.sessions.onlineWorkers(scope),
   });
   const declared = root.capabilities.list().map(contract => ({
     ref: contract.key + '@' + contract.version,
@@ -315,6 +317,8 @@ function snapshot(
   const taskStats = createTaskStatsProvider(db);
   const serviceNodes = buildServiceNodes({
     capabilities: root.capabilities, taskStats, heartbeats, context: scope, now,
+    extraOnlineRefs: root.sessions.onlineRefs(scope),
+    extraOnlineWorkers: root.sessions.onlineWorkers(scope),
   });
   const modules: Snapshot['modules'] = root.assets.modules.map(({ id, entries, requires, resources }) => ({
     id, requires, entries: Object.keys(entries),

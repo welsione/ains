@@ -3,6 +3,7 @@ import test from 'node:test';
 import { buildRootApp as buildDemoApp } from '../../apps/server/src/app.js';
 import { modules as serverModules } from '../../.ains/generated/registry/server.js';
 import { executionContractDigest } from '../../foundation/runtime/contracts/digest.js';
+import { createAuthTokenService } from '../../foundation/runtime/server/auth.js';
 
 const workerIdentity = {
   mode: 'local' as const,
@@ -15,16 +16,25 @@ const workerIdentity = {
     },
   ],
 };
+const auth = createAuthTokenService({ secret: 'api-test-secret' });
 const headers = {
   'content-type': 'application/json',
-  'x-tenant-id': 'api-tenant',
-  'x-app-id': 'api-app',
-  'x-user-id': 'api-user',
+  ...auth.authHeaders({
+    sub: 'api-user',
+    tenantId: 'api-tenant',
+    appId: 'api-app',
+    roles: ['user'],
+  }),
 };
 const workerHeaders = {
-  ...headers,
-  'x-worker-principal': 'api-worker',
-  'x-worker-token': 'api-worker-token',
+  'content-type': 'application/json',
+  ...auth.authHeaders({
+    sub: 'api-worker',
+    principalId: 'api-worker',
+    tenantId: 'api-tenant',
+    appId: 'api-app',
+    roles: ['worker'],
+  }),
 };
 
 const input = {
@@ -85,6 +95,7 @@ test('API: v2 flow, explicit field bindings, catalog, page contract and tenant i
     dbPath: ':memory:',
     serveStatic: false,
     modules: serverModules,
+    authSecret: 'api-test-secret',
     workerIdentity,
   });
   t.after(async () => {
@@ -259,7 +270,12 @@ test('API: v2 flow, explicit field bindings, catalog, page contract and tenant i
   const otherTenant = await app.inject({
     method: 'GET',
     url: `/api/processes/${processId}`,
-    headers: { ...headers, 'x-tenant-id': 'other-tenant' },
+    headers: auth.authHeaders({
+      sub: 'api-user',
+      tenantId: 'other-tenant',
+      appId: 'api-app',
+      roles: ['user'],
+    }),
   });
   assert.equal(otherTenant.statusCode, 404);
 });
@@ -269,6 +285,7 @@ test('API: invalid capability output returns 422 and never advances to persist',
     dbPath: ':memory:',
     serveStatic: false,
     modules: serverModules,
+    authSecret: 'api-test-secret',
     workerIdentity,
   });
   t.after(async () => {
@@ -358,7 +375,12 @@ test('API: invalid capability output returns 422 and never advances to persist',
 });
 
 test('API: sync profile and outbox events never create a flow; orders keep address snapshots', async (t) => {
-  const demo = await buildDemoApp({ dbPath: ':memory:', serveStatic: false, modules: serverModules });
+  const demo = await buildDemoApp({
+    dbPath: ':memory:',
+    serveStatic: false,
+    modules: serverModules,
+    authSecret: 'api-test-secret',
+  });
   t.after(async () => {
     await demo.app.close();
   });

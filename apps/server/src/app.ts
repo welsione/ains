@@ -174,6 +174,11 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     now?: Date;
     services?: ServiceCatalog;
     extraOnlineRefs?: string[];
+    extraOnlineWorkers?: Array<{
+      workerId: string;
+      lastSeenAt: string;
+      refs: string[];
+    }>;
   }) => {
     items: Array<
       Pick<ServiceNodeView, 'serviceId' | 'title' | 'status'> & {
@@ -377,6 +382,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     now: options.now,
     services: serviceCatalog,
     onlineRefs: (context) => sessions.onlineRefs(context),
+    onlineWorkers: (context) => sessions.onlineWorkers(context),
   });
 
   registerOrchestrationRoutes(app, {
@@ -396,6 +402,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
         now: options.now?.(),
         services: serviceCatalog,
         extraOnlineRefs: sessions.onlineRefs(context),
+        extraOnlineWorkers: sessions.onlineWorkers(context),
       });
       return {
         items: view.items.map((node) => ({

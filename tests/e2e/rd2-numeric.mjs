@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   createRecorder,
+  fetchAuthHeaders,
   launchChrome,
   loadRecordModel,
   startTempServer,
@@ -75,17 +76,18 @@ try {
   child = started.child;
   const address = started.address;
   report.evidence.address = address;
+  const authHeaders = await fetchAuthHeaders(address);
   const apiBase = address + '/api/records/contacts';
 
   const apiGetRecord = async (id) => {
-    const response = await fetch(`${apiBase}/${id}`);
+    const response = await fetch(`${apiBase}/${id}`, { headers: authHeaders });
     assert.equal(response.status, 200, '读取记录 API 应成功');
     return (await response.json()).data;
   };
   const apiCreate = async (values) => {
     const response = await fetch(apiBase, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...authHeaders },
       body: JSON.stringify(values),
     });
     const body = await response.json();
@@ -95,7 +97,7 @@ try {
   const apiUpdate = async (id, revision, values) => {
     const response = await fetch(`${apiBase}/${id}/update`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...authHeaders },
       body: JSON.stringify({ revision, values }),
     });
     const body = await response.json();

@@ -36,6 +36,11 @@ export interface BuildServiceNodesOptions {
   heartbeatTtlMs?: number;
   services?: ServiceCatalog;
   extraOnlineRefs?: string[];
+  extraOnlineWorkers?: Array<{
+    workerId: string;
+    lastSeenAt: string;
+    refs: string[];
+  }>;
 }
 
 interface ServiceMeta {
@@ -102,9 +107,15 @@ export function buildServiceNodes(options: BuildServiceNodesOptions): ServiceNod
       ),
     ]),
   );
+  const extraOnlineWorkers = options.extraOnlineWorkers ?? [];
   const onlineRefs = new Set<string>();
   for (const heartbeat of alive) {
     for (const ref of refsByHeartbeat.get(heartbeat) ?? []) onlineRefs.add(ref);
+  }
+  for (const worker of extraOnlineWorkers) {
+    for (const ref of worker.refs) {
+      if (availableRefs.has(ref)) onlineRefs.add(ref);
+    }
   }
   for (const ref of options.extraOnlineRefs ?? []) {
     if (availableRefs.has(ref)) onlineRefs.add(ref);
@@ -146,9 +157,14 @@ export function buildServiceNodes(options: BuildServiceNodesOptions): ServiceNod
     const relevantAll = heartbeats.filter((heartbeat) =>
       Array.from(refsByHeartbeat.get(heartbeat) ?? []).some((ref) => contractRefSet.has(ref)),
     );
+    const relevantExtraWorkers = extraOnlineWorkers.filter((worker) =>
+      worker.refs.some((ref) => contractRefSet.has(ref)),
+    );
     const lastSeenAt =
-      relevantAll
-        .map((heartbeat) => heartbeat.lastSeenAt)
+      [
+        ...relevantAll.map((heartbeat) => heartbeat.lastSeenAt),
+        ...relevantExtraWorkers.map((worker) => worker.lastSeenAt),
+      ]
         .sort()
         .at(-1) ?? null;
     const onlineCapabilityCount = contractRefs.filter((ref) => onlineRefs.has(ref)).length;
@@ -167,7 +183,10 @@ export function buildServiceNodes(options: BuildServiceNodesOptions): ServiceNod
       status,
       onlineCapabilityCount,
       capabilityCount: contracts.length,
-      workerCount: new Set(relevantAlive.map((heartbeat) => heartbeat.workerId)).size,
+      workerCount: new Set([
+        ...relevantAlive.map((heartbeat) => heartbeat.workerId),
+        ...relevantExtraWorkers.map((worker) => worker.workerId),
+      ]).size,
       activeTasks: contracts.reduce(
         (total, contract) =>
           total + (activeTasks.get(`${contract.key}@${contract.version}`) ?? 0),

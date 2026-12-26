@@ -123,10 +123,18 @@ async function startOwnServer(app: string, tempRoot: string) {
     try { child.kill('SIGKILL'); } catch { /* ignore */ }
     throw error;
   }
+  const configResponse = await fetch(`${url}/config.js`);
+  const configMatch = /window\.__AINS_CONFIG__\s*=\s*(\{[\s\S]*?\});/.exec(await configResponse.text());
+  const authToken = configMatch ? JSON.parse(configMatch[1]).authToken : '';
+  if (!authToken) {
+    try { child.kill('SIGKILL'); } catch { /* ignore */ }
+    throw new Error('本轮回环服务未在 config.js 暴露鉴权令牌');
+  }
   return {
     child,
     url,
     port,
+    authHeaders: { authorization: `Bearer ${authToken}` } as Record<string, string>,
     stop: async () => {
       if (child.exitCode !== null || child.signalCode !== null) return;
       await new Promise<void>((resolve) => {
@@ -303,7 +311,7 @@ test('RD2-B Web 入口导出约束与真实业务页面验收', { timeout: 420_0
     for (const seed of seeds) {
       const createdSeed = await requestJson(`${ownServer.url}/api/records/${seed.moduleId}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...ownServer.authHeaders },
         body: JSON.stringify(seed.values),
       });
       assert.equal(createdSeed.status, 201, JSON.stringify(createdSeed.body));
@@ -333,6 +341,7 @@ test('RD2-B Web 入口导出约束与真实业务页面验收', { timeout: 420_0
     for (const seed of seeded) {
       const current = await requestJson(
         `${ownServer.url}/api/records/${seed.moduleId}/${encodeURIComponent(seed.id)}`,
+        { headers: ownServer.authHeaders },
       );
       assert.equal(current.status, 200, JSON.stringify(current.body));
       assert.equal(current.body.status, 0, JSON.stringify(current.body));
@@ -357,15 +366,20 @@ test('RD2-B Web 入口导出约束与真实业务页面验收', { timeout: 420_0
     for (const seed of seeded) {
       const current = await requestJson(
         `${ownServer.url}/api/records/${seed.moduleId}/${encodeURIComponent(seed.id)}`,
+        { headers: ownServer.authHeaders },
       );
       assert.equal(current.status, 200, JSON.stringify(current.body));
       assert.equal(current.body.data.revision, seed.revision);
       assert.deepEqual(current.body.data.values, seed.values);
     }
-    const customerList = await requestJson(`${ownServer.url}/api/records/customer`);
+    const customerList = await requestJson(`${ownServer.url}/api/records/customer`, {
+      headers: ownServer.authHeaders,
+    });
     assert.equal(customerList.status, 200);
     assert.equal(customerList.body.data.total, 2);
-    const contactsList = await requestJson(`${ownServer.url}/api/records/contacts`);
+    const contactsList = await requestJson(`${ownServer.url}/api/records/contacts`, {
+      headers: ownServer.authHeaders,
+    });
     assert.equal(contactsList.status, 200);
     assert.equal(contactsList.body.data.total, 1);
   } finally {
