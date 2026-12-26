@@ -1,103 +1,78 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="468" viewBox="0 0 960 468" role="img" aria-labelledby="title desc">
-<title id="title">AINS 与普通工程的判定耗时与变更规模</title>
-<desc id="desc">左：外部判定耗时中位数与范围（AINS 8.2s vs plain 4.1s）；右：diff 行数中位数与范围（AINS 372 vs plain 473）。</desc>
-<rect x="0.5" y="0.5" width="959" height="467" rx="12" fill="#ffffff" stroke="#dfe5ee"/>
-<g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', Roboto, Arial, sans-serif">
-<text x="32" y="46" font-size="20" fill="#0f1b2d" font-weight="700">流程开销与变更规模</text>
-<text x="32" y="72" font-size="13" fill="#5b6b80">圆点为 3 轮中位数，横线为最小–最大范围；每次判定均执行应用自带 pnpm verify 与黑盒 API / 浏览器验收</text>
-<rect x="838" y="36" width="12" height="12" rx="3" fill="#2f6fed"/>
-<text x="856" y="46" font-size="12" fill="#5b6b80">AINS</text>
-<rect x="902" y="36" width="12" height="12" rx="3" fill="#9aa7b8"/>
-<text x="920" y="46" font-size="12" fill="#5b6b80">plain</text>
-<text x="32" y="112" font-size="13" fill="#0f1b2d" font-weight="600">外部判定耗时（秒）</text>
-<line x1="196" y1="134" x2="196" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="196" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">0</text>
-<line x1="226.4" y1="134" x2="226.4" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="226.4" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">5</text>
-<line x1="256.8" y1="134" x2="256.8" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="256.8" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">10</text>
-<line x1="287.2" y1="134" x2="287.2" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="287.2" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">15</text>
-<line x1="317.6" y1="134" x2="317.6" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="317.6" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">20</text>
-<line x1="348" y1="134" x2="348" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="348" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">25</text>
-<text x="32" y="170" font-size="12" fill="#0f1b2d" font-weight="600">T1 字段扩展</text>
-<text x="160" y="158" font-size="11" fill="#5b6b80">plain</text>
-<rect x="196" y="150" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="218.03" y1="154" x2="220.95" y2="154" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="218.25" cy="154" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="158" font-size="11" fill="#0f1b2d" text-anchor="end">3.7s（3.6–4.1）</text>
-<text x="160" y="198" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="196" y="190" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="240.34" y1="194" x2="333.56" y2="194" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="244.77" cy="194" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="198" font-size="11" fill="#0f1b2d" text-anchor="end">8.0s（7.3–22.6）</text>
-<text x="32" y="250" font-size="12" fill="#0f1b2d" font-weight="600">T2 建档限制</text>
-<text x="160" y="238" font-size="11" fill="#5b6b80">plain</text>
-<rect x="196" y="230" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="216.89" y1="234" x2="220.92" y2="234" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="219.18" cy="234" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="238" font-size="11" fill="#0f1b2d" text-anchor="end">3.8s（3.4–4.1）</text>
-<text x="160" y="278" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="196" y="270" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="239.13" y1="274" x2="245.94" y2="274" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="243.49" cy="274" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="278" font-size="11" fill="#0f1b2d" text-anchor="end">7.8s（7.1–8.2）</text>
-<text x="32" y="330" font-size="12" fill="#0f1b2d" font-weight="600">T3 同名删除 + 联系人</text>
-<text x="160" y="318" font-size="11" fill="#5b6b80">plain</text>
-<rect x="196" y="310" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="235.48" y1="314" x2="243.58" y2="314" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="236.16" cy="314" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="318" font-size="11" fill="#0f1b2d" text-anchor="end">6.6s（6.5–7.8）</text>
-<text x="160" y="358" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="196" y="350" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="249.8" y1="354" x2="254.74" y2="354" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="253.74" cy="354" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="358" font-size="11" fill="#0f1b2d" text-anchor="end">9.5s（8.8–9.7）</text>
-<text x="488" y="112" font-size="13" fill="#0f1b2d" font-weight="600">变更规模（diff 行数）</text>
-<line x1="652" y1="134" x2="652" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="652" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">0</text>
-<line x1="702.67" y1="134" x2="702.67" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="702.67" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">600</text>
-<line x1="753.33" y1="134" x2="753.33" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="753.33" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">1200</text>
-<line x1="804" y1="134" x2="804" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="804" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">1800</text>
-<text x="488" y="170" font-size="12" fill="#0f1b2d" font-weight="600">T1 字段扩展</text>
-<text x="616" y="158" font-size="11" fill="#5b6b80">plain</text>
-<rect x="652" y="150" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="674.29" y1="154" x2="691.94" y2="154" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="676.32" cy="154" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="158" font-size="11" fill="#0f1b2d" text-anchor="end">288（264–473）</text>
-<text x="616" y="198" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="652" y="190" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="667.79" y1="194" x2="670.75" y2="194" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="669.31" cy="194" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="198" font-size="11" fill="#0f1b2d" text-anchor="end">205（187–222）</text>
-<text x="488" y="250" font-size="12" fill="#0f1b2d" font-weight="600">T2 建档限制</text>
-<text x="616" y="238" font-size="11" fill="#5b6b80">plain</text>
-<rect x="652" y="230" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="674.04" y1="234" x2="693.21" y2="234" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="680.54" cy="234" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="238" font-size="11" fill="#0f1b2d" text-anchor="end">338（261–488）</text>
-<text x="616" y="278" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="652" y="270" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="681.72" y1="274" x2="692.7" y2="274" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="683.41" cy="274" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="278" font-size="11" fill="#0f1b2d" text-anchor="end">372（352–482）</text>
-<text x="488" y="330" font-size="12" fill="#0f1b2d" font-weight="600">T3 同名删除 + 联系人</text>
-<text x="616" y="318" font-size="11" fill="#5b6b80">plain</text>
-<rect x="652" y="310" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="735.77" y1="314" x2="787.87" y2="314" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="779.76" cy="314" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="318" font-size="11" fill="#0f1b2d" text-anchor="end">1513（992–1609）</text>
-<text x="616" y="358" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="652" y="350" width="152" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="694.39" y1="354" x2="700.56" y2="354" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="700.39" cy="354" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="358" font-size="11" fill="#0f1b2d" text-anchor="end">573（502–575）</text>
-<text x="32" y="424" font-size="12" fill="#5b6b80">判定耗时：AINS 的 pnpm verify 含契约校验与内置 API/UI 验收；T1 上界 22.6s 来自 ains-t1-r3 的 15s 超时抖动（复判 7.4s）。</text>
-<text x="32" y="444" font-size="12" fill="#5b6b80">变更规模为改动前后 shasum 的 diff 行数（新增 + 删除），不含依赖、构建产物、package.json 与锁文件。</text>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="640" viewBox="0 0 1120 640" role="img" aria-labelledby="title desc">
+  <title id="title">改动规模</title>
+  <desc id="desc">v2 平均总 diff 与纯业务代码 diff。</desc>
+  <rect width="1120" height="640" rx="20" fill="#f6f8fb"/>
+  <rect x="1" y="1" width="1118" height="638" rx="19" fill="none" stroke="#d5deea"/>
+  <text x="36" y="40" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13" font-weight="700" letter-spacing="1.4">A/B  ·  V2  ·  2026-12-25</text>
+  <text x="36" y="74" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="28" font-weight="750">改动规模</text>
+  <g font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13">
+    <rect x="36" y="98" width="12" height="12" rx="3" fill="#8ea0b5"/>
+    <text x="54" y="108" fill="#5b6b80">Plain React + Fastify + SQLite</text>
+    <rect x="286" y="98" width="12" height="12" rx="3" fill="#14b8a6"/>
+    <text x="304" y="108" fill="#5b6b80">AINS</text>
+  </g>
+  <rect x="24" y="128" width="528" height="372" rx="16" fill="#ffffff" stroke="#d5deea"/>  <text x="48" y="158" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="16" font-weight="700">平均总 diff 行数</text>  <line x1="88" y1="446.0" x2="518" y2="446.0" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="78" y="450.0" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">0</text>
+  <line x1="88" y1="383.5" x2="518" y2="383.5" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="78" y="387.5" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">375</text>
+  <line x1="88" y1="321.0" x2="518" y2="321.0" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="78" y="325.0" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">750</text>
+  <line x1="88" y1="258.5" x2="518" y2="258.5" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="78" y="262.5" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">1125</text>
+  <line x1="88" y1="196.0" x2="518" y2="196.0" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="78" y="200.0" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">1500</text>
+  <line x1="88" y1="196" x2="88" y2="446" stroke="#c5d1e0" stroke-width="1.5"/>
+  <line x1="88" y1="446" x2="518" y2="446" stroke="#c5d1e0" stroke-width="1.5"/>
+  <rect x="103.0" y="330.7" width="28.0" height="115.3" rx="5" fill="#8ea0b5"/>
+  <rect x="139.0" y="381.7" width="28.0" height="64.3" rx="5" fill="#14b8a6"/>
+  <text x="117.0" y="322.7" text-anchor="middle" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">691.8</text>
+  <text x="153.0" y="373.7" text-anchor="middle" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11" font-weight="700">385.6</text>
+  <text x="135.0" y="468.0" text-anchor="middle" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13" font-weight="650">总体</text>
+  <rect x="215.0" y="389.1" width="28.0" height="57.0" rx="5" fill="#8ea0b5"/>
+  <rect x="251.0" y="411.9" width="28.0" height="34.1" rx="5" fill="#14b8a6"/>
+  <text x="229.0" y="381.1" text-anchor="middle" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">341.7</text>
+  <text x="265.0" y="403.9" text-anchor="middle" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11" font-weight="700">204.7</text>
+  <text x="247.0" y="468.0" text-anchor="middle" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13" font-weight="650">T1</text>
+  <rect x="327.0" y="385.6" width="28.0" height="60.4" rx="5" fill="#8ea0b5"/>
+  <rect x="363.0" y="379.0" width="28.0" height="67.0" rx="5" fill="#14b8a6"/>
+  <text x="341.0" y="377.6" text-anchor="middle" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">362.3</text>
+  <text x="377.0" y="371.0" text-anchor="middle" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11" font-weight="700">402.0</text>
+  <text x="359.0" y="468.0" text-anchor="middle" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13" font-weight="650">T2</text>
+  <rect x="439.0" y="217.4" width="28.0" height="228.6" rx="5" fill="#8ea0b5"/>
+  <rect x="475.0" y="354.3" width="28.0" height="91.7" rx="5" fill="#14b8a6"/>
+  <text x="453.0" y="209.4" text-anchor="middle" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">1371.3</text>
+  <text x="489.0" y="346.3" text-anchor="middle" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11" font-weight="700">550.0</text>
+  <text x="471.0" y="468.0" text-anchor="middle" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13" font-weight="650">T3</text>
+  <text x="518" y="186" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="12">行</text>  <rect x="568" y="128" width="528" height="372" rx="16" fill="#ffffff" stroke="#d5deea"/>  <text x="592" y="158" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="16" font-weight="700">平均纯业务代码 diff</text>  <line x1="632" y1="446.0" x2="1062" y2="446.0" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="622" y="450.0" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">0</text>
+  <line x1="632" y1="383.5" x2="1062" y2="383.5" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="622" y="387.5" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">210</text>
+  <line x1="632" y1="321.0" x2="1062" y2="321.0" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="622" y="325.0" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">420</text>
+  <line x1="632" y1="258.5" x2="1062" y2="258.5" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="622" y="262.5" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">630</text>
+  <line x1="632" y1="196.0" x2="1062" y2="196.0" stroke="#e4ebf3" stroke-width="1"/>
+  <text x="622" y="200.0" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">840</text>
+  <line x1="632" y1="196" x2="632" y2="446" stroke="#c5d1e0" stroke-width="1.5"/>
+  <line x1="632" y1="446" x2="1062" y2="446" stroke="#c5d1e0" stroke-width="1.5"/>
+  <rect x="647.0" y="352.8" width="28.0" height="93.2" rx="5" fill="#8ea0b5"/>
+  <rect x="683.0" y="435.1" width="28.0" height="10.9" rx="5" fill="#14b8a6"/>
+  <text x="661.0" y="344.8" text-anchor="middle" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">313.0</text>
+  <text x="697.0" y="427.1" text-anchor="middle" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11" font-weight="700">36.7</text>
+  <text x="679.0" y="468.0" text-anchor="middle" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13" font-weight="650">总体</text>
+  <rect x="759.0" y="415.4" width="28.0" height="30.6" rx="5" fill="#8ea0b5"/>
+  <rect x="795.0" y="442.1" width="28.0" height="3.9" rx="5" fill="#14b8a6"/>
+  <text x="773.0" y="407.4" text-anchor="middle" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">102.7</text>
+  <text x="809.0" y="434.1" text-anchor="middle" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11" font-weight="700">13.0</text>
+  <text x="791.0" y="468.0" text-anchor="middle" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13" font-weight="650">T1</text>
+  <rect x="871.0" y="423.2" width="28.0" height="22.8" rx="5" fill="#8ea0b5"/>
+  <rect x="907.0" y="435.3" width="28.0" height="10.7" rx="5" fill="#14b8a6"/>
+  <text x="885.0" y="415.2" text-anchor="middle" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">76.7</text>
+  <text x="921.0" y="427.3" text-anchor="middle" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11" font-weight="700">36.0</text>
+  <text x="903.0" y="468.0" text-anchor="middle" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13" font-weight="650">T2</text>
+  <rect x="983.0" y="219.9" width="28.0" height="226.1" rx="5" fill="#8ea0b5"/>
+  <rect x="1019.0" y="427.8" width="28.0" height="18.2" rx="5" fill="#14b8a6"/>
+  <text x="997.0" y="211.9" text-anchor="middle" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11">759.7</text>
+  <text x="1033.0" y="419.8" text-anchor="middle" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="11" font-weight="700">61.0</text>
+  <text x="1015.0" y="468.0" text-anchor="middle" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13" font-weight="650">T3</text>
+  <text x="1062" y="186" text-anchor="end" fill="#7b8ba0" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="12">行</text>  <rect x="24" y="516" width="262" height="100" rx="14" fill="#ffffff" stroke="#d5deea"/>  <text x="42" y="544" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13">总体总 diff</text>  <text x="42" y="572" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="16" font-weight="650">691.8 → 385.6</text>  <text x="42" y="598" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="750">−44%</text>  <rect x="298" y="516" width="262" height="100" rx="14" fill="#ffffff" stroke="#d5deea"/>  <text x="316" y="544" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13">总体 prod</text>  <text x="316" y="572" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="16" font-weight="650">313.0 → 36.7</text>  <text x="316" y="598" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="750">−88%</text>  <rect x="572" y="516" width="262" height="100" rx="14" fill="#ffffff" stroke="#d5deea"/>  <text x="590" y="544" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13">T3 总 diff</text>  <text x="590" y="572" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="16" font-weight="650">1371.3 → 550.0</text>  <text x="590" y="598" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="750">−60%</text>  <rect x="846" y="516" width="262" height="100" rx="14" fill="#ffffff" stroke="#d5deea"/>  <text x="864" y="544" fill="#5b6b80" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="13">T3 prod</text>  <text x="864" y="572" fill="#122033" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="16" font-weight="650">759.7 → 61.0</text>  <text x="864" y="598" fill="#0f8f82" font-family="PingFang SC, Hiragino Sans GB, Noto Sans SC, Microsoft YaHei, WenQuanYi Micro Hei, sans-serif" font-size="20" font-weight="750">−92%</text></svg>
