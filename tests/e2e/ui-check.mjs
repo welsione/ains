@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { chromium } from 'playwright-core';
 
 const executablePath = [
@@ -22,8 +22,28 @@ if (!executablePath) {
 }
 
 const baseUrl = process.env.DEMO_URL ?? 'http://127.0.0.1:8787';
+const authSecret = (process.env.AINS_AUTH_SECRET ?? '').trim();
 const artifactDir = path.resolve(process.env.UI_ARTIFACT_DIR ?? 'artifacts');
 fs.mkdirSync(artifactDir, { recursive: true });
+
+function authHeaders(sub, roles, extra = {}) {
+  if (!authSecret) throw new Error('AINS_AUTH_SECRET is required for UI API checks');
+  const claims = {
+    sub,
+    ...extra,
+    tenantId: 'demo-tenant',
+    appId: 'demo-app',
+    roles,
+    iat: Math.floor(Date.now() / 1000),
+  };
+  const payload = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
+  const signingInput = `ains1.${payload}`;
+  const signature = createHmac('sha256', authSecret).update(signingInput).digest('base64url');
+  return {
+    'content-type': 'application/json',
+    authorization: `Bearer ${signingInput}.${signature}`,
+  };
+}
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -166,21 +186,9 @@ try {
 
 
   // ---- V1.2 management UI acceptance (A19/A20) ----
-  const adminSetup = {
-    'content-type': 'application/json',
-    'x-user-id': 'admin-setup',
-    'x-tenant-id': 'demo-tenant',
-    'x-app-id': 'demo-app',
-  };
-  const adminOther = { ...adminSetup, 'x-user-id': 'admin-other' };
-  const workerSetup = {
-    'content-type': 'application/json',
-    'x-tenant-id': 'demo-tenant',
-    'x-app-id': 'demo-app',
-    'x-user-id': 'local-worker',
-    'x-worker-principal': 'local-worker',
-    'x-worker-token': 'local-worker-token',
-  };
+  const adminSetup = authHeaders('admin-setup', ['operator']);
+  const adminOther = authHeaders('admin-other', ['operator']);
+  const workerSetup = authHeaders('local-worker', ['worker'], { principalId: 'local-worker' });
   const jsonApi = async (pathname, method = 'GET', body, headers = adminSetup) => {
     const response = await fetch(baseUrl + pathname, {
       method,
@@ -263,12 +271,7 @@ try {
     version: 2,
     businessKey: 'ORDER-UI-BLOCKED',
     input: { orderId: 'ORDER-UI-BLOCKED', sourceUrl: 'https://example.com/orders/ui-blocked' },
-  }, {
-    'content-type': 'application/json',
-    'x-tenant-id': 'demo-tenant',
-    'x-app-id': 'demo-app',
-    'x-user-id': 'ui-setup',
-  });
+  }, authHeaders('ui-setup', ['user']));
   if (startedBlocked.status !== 201) {
     throw new Error(`start blocked order failed: ${JSON.stringify(startedBlocked.body)}`);
   }
@@ -314,9 +317,8 @@ try {
   await waitOpsText('ops-consumers', '抓取');
 
   // A19: read-only role cannot operate; refresh failure keeps last observation time.
-  const roleValueViewer = await page.getByTestId('ops-role').inputValue();
   const readonlyBlockedWide =
-    roleValueViewer === 'viewer' &&
+    (await page.getByTestId('ops-token-input').isVisible()) &&
     (await page.getByTestId('ops-pause-capability').isDisabled()) &&
     (await page.getByTestId('ops-readonly').isVisible());
   const observedBeforeFailure = (await page.getByTestId('ops-observed-at').innerText()).trim();
@@ -333,7 +335,10 @@ try {
   await page.getByTestId('ops-refresh').click();
   await page.waitForFunction(() => !document.querySelector('[data-testid="ops-error"]'), undefined, { timeout: 15000 });
 
-  await page.getByTestId('ops-role').selectOption('admin-demo');
+  const adminDemoToken = authHeaders('admin-demo', ['operator']).authorization.slice('Bearer '.length);
+  await page.getByTestId('ops-token-input').fill(adminDemoToken);
+  await page.getByTestId('ops-token-apply').click();
+  await page.getByTestId('ops-auth-status').waitFor({ timeout: 15000 });
   await page.getByTestId('ops-pause-capability').click();
   await page.getByTestId('ops-preview').waitFor({ timeout: 15000 });
   const previewBeforeConflict = await page.getByTestId('ops-preview').innerText();
@@ -442,11 +447,7 @@ try {
   if (recoverSaveReport.status !== 200) {
     throw new Error(`recovery save report failed: ${JSON.stringify(recoverSaveReport.body)}`);
   }
-  const recoveredDetail = await jsonApi(`/api/processes/${blockedProcessId}`, 'GET', undefined, {
-    'x-tenant-id': 'demo-tenant',
-    'x-app-id': 'demo-app',
-    'x-user-id': 'admin-setup',
-  });
+  const recoveredDetail = await jsonApi(`/api/processes/${blockedProcessId}`, 'GET', undefined, authHeaders('admin-setup', ['operator']));
   const recovered = recoveredDetail.body?.data?.process?.state === 'COMPLETED';
 
   // Narrow layout: key actions still usable and no horizontal overflow.
@@ -454,7 +455,11 @@ try {
   await page.goto(`${baseUrl}/#page:governance:operations`, { waitUntil: 'domcontentloaded' });
   await page.getByTestId('operations-page').waitFor({ timeout: 15000 });
   await waitOpsText('ops-observed-at', '数据观测时间');
-  await page.getByTestId('ops-role').selectOption('admin-demo');
+  if (await page.getByTestId('ops-token-input').isVisible().catch(() => false)) {
+    await page.getByTestId('ops-token-input').fill(adminDemoToken);
+    await page.getByTestId('ops-token-apply').click();
+    await page.getByTestId('ops-auth-status').waitFor({ timeout: 15000 });
+  }
   await waitOpsText('ops-capability-detail', '分析内容并评分');
   const narrowNoOverflowInitial = await page.evaluate(
     () => document.documentElement.scrollWidth <= window.innerWidth + 1 && document.body.scrollWidth <= window.innerWidth + 1,

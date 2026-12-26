@@ -424,10 +424,16 @@ const root = await buildRootApp({
   sweepIntervalMs: false,
 });
 try {
+  const headers = root.auth.authHeaders({
+    sub: 'a03-user',
+    tenantId: 'demo-tenant',
+    appId: 'demo-app',
+    roles: ['user'],
+  });
   const page = await root.app.inject({ method: 'GET', url: '/api/pages/order' });
   assert.equal(page.statusCode, 200, page.body);
   assert.match(page.body, /table2/);
-  const list = await root.app.inject({ method: 'GET', url: '/api/records/order' });
+  const list = await root.app.inject({ method: 'GET', url: '/api/records/order', headers });
   assert.equal(list.statusCode, 200, list.body);
   const order = webModules.find((module) => module.id === 'order');
   assert.ok(order?.extension?.requestRules?.some((rule) => rule.method === 'GET' && rule.permission === 'records:read'));
@@ -451,9 +457,9 @@ try {
   try {
     const data = await host.get('/api/records/order');
     assert.deepEqual(data, { items: [], total: 0 });
-    assert.throws(() => host.get('/api/tasks/poll'));
+    assert.throws(() => host.get('/api/v2/reconciliation'));
     assert.throws(() => host.get('/api/v2/instances'));
-    assert.throws(() => host.get('/api/debug/queue'));
+    assert.throws(() => host.get('/api/v2/worker-sessions'));
     assert.throws(() => host.get('/api/records/order-admin'));
   } finally {
     globalThis.fetch = originalFetch;
@@ -473,13 +479,11 @@ console.log('A03_ISOLATED_APP_OK');
 test('A03/B1 敏感系统路由在生成期与运行期统一拦截，自动推导过滤且阻断双编码/分号/反斜杠', async (t) => {
   const sensitive = [
     '/api/tasks',
-    '/api/tasks/poll',
     '/api/v2/tasks',
     '/api/v2/tasks/x/report',
     '/api/v2/instances',
     '/api/v2/audit-events',
     '/api/debug',
-    '/api/debug/queue',
     '/api/v2/changes',
     '/api/v2/worker-sessions',
     '/api/v2/reconciliation',
@@ -515,10 +519,10 @@ test('A03/B1 敏感系统路由在生成期与运行期统一拦截，自动推�
   }
 
   for (const api of [
-    '/api/tasks/poll',
+    '/api/v2/worker-sessions',
+    '/api/v2/reconciliation',
     '/api/v2/instances',
     '/api/v2/audit-events',
-    '/api/debug/queue',
     '/api/records/order/%252e%252e/v2/changes',
     '/api/v2/changes;foo',
     '/api/v2/changes:foo',
@@ -550,19 +554,20 @@ test('A03/B1 敏感系统路由在生成期与运行期统一拦截，自动推�
   );
   for (const api of [
     '/api/tasks',
-    '/api/tasks/poll',
     '/api/v2/tasks',
+    '/api/v2/tasks/x/report',
     '/api/v2/instances',
     '/api/v2/audit-events',
+    '/api/v2/worker-sessions',
+    '/api/v2/reconciliation',
     '/api/debug',
-    '/api/debug/queue',
   ]) {
     assert.ok(!orchestration.page.allowedApiUrls.includes(api), `derived allowlist leaked ${api}`);
   }
 
   const orderPageFile = path.join(root, 'modules/order/frontend/pages/order.page.v1.json');
   const orderPage = JSON.parse(fs.readFileSync(orderPageFile, 'utf8'));
-  orderPage.schema.body.push({ type: 'crud', api: '/api/tasks/poll' });
+  orderPage.schema.body.push({ type: 'crud', api: '/api/v2/reconciliation' });
   fs.writeFileSync(orderPageFile, `${JSON.stringify(orderPage, null, 2)}\n`);
   const rootApp = await buildRootApp({
     rootDir: root,

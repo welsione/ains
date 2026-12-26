@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -138,12 +139,19 @@ function createStaticServer(webDir) {
   });
 }
 
+let cachedApiToken = '';
 async function api(base, pathname, options = {}) {
+  if (!cachedApiToken) {
+    const configResponse = await fetch(base + '/config.js');
+    assert.equal(configResponse.status, 200, 'config.js must be served');
+    const match = /window\.__AINS_CONFIG__\s*=\s*(\{[\s\S]*?\});/.exec(await configResponse.text());
+    assert.ok(match, 'config.js must expose window.__AINS_CONFIG__');
+    cachedApiToken = JSON.parse(match[1]).authToken;
+    assert.ok(cachedApiToken, 'config.js must include authToken');
+  }
   const headers = {
     'content-type': 'application/json',
-    'x-tenant-id': 'demo-tenant',
-    'x-app-id': 'demo-app',
-    'x-user-id': 'artifact-test',
+    authorization: `Bearer ${cachedApiToken}`,
     ...(options.headers ?? {}),
   };
   const response = await fetch(base + pathname, { ...options, headers });
@@ -240,6 +248,7 @@ try {
   const port = await freePort();
   const baseEnv = { ...process.env };
   baseEnv.AINS_CONSOLE_ENABLED = 'false';
+  baseEnv.AINS_AUTH_SECRET = randomBytes(32).toString('hex');
   for (const name of [
     'AINS_APP_ROOT', 'AINS_MODULE_MANIFEST', 'DEMO_WORKER_DB', 'DEMO_DB', 'DEMO_DATA_DIR',
     'PLATFORM_URL', 'PORT', 'HOST', 'WEB_DIST_DIR', 'AINS_SERVE_STATIC', 'E2E_PORT',
@@ -398,7 +407,10 @@ try {
   const apiPort = await freePort();
   fs.writeFileSync(
     path.join(webStaticDir, 'config.js'),
-    `window.__AINS_CONFIG__ = { apiBaseUrl: ${JSON.stringify(`http://127.0.0.1:${apiPort}`)} };\n`,
+    `window.__AINS_CONFIG__ = ${JSON.stringify({
+      apiBaseUrl: `http://127.0.0.1:${apiPort}`,
+      authToken: cachedApiToken,
+    })};\n`,
   );
   const staticResult = await createStaticServer(webStaticDir);
   staticServer = staticResult.server;
@@ -414,6 +426,7 @@ try {
       DEMO_DB: dbPath,
       DEMO_DATA_DIR: dataDir,
       AINS_SERVE_STATIC: 'false',
+      AINS_CORS_ORIGINS: `http://127.0.0.1:${staticPort}`,
     },
     logs.api,
   );

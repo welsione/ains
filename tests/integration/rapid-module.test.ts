@@ -29,14 +29,37 @@ test('an app can replace both demo modules with a generated module and reopen it
   const start = () => buildRootApp({ rootDir: root, modules: entries, dbPath: path.join(root, 'test.db'), serveStatic: false });
   const first = await start();
   try {
-    assert.equal((await first.app.inject({ method: 'GET', url: '/api/profile' })).statusCode, 404);
-    const result = await first.app.inject({ method: 'POST', url: '/api/records/contacts', payload: { name: '张三', status: '启用' } });
+    const headers = first.auth.authHeaders({
+      sub: 'rapid-user',
+      tenantId: 'rapid-tenant',
+      appId: 'rapid-app',
+      roles: ['user'],
+    });
+    assert.equal(
+      (await first.app.inject({ method: 'GET', url: '/api/profile', headers })).statusCode,
+      404,
+    );
+    const result = await first.app.inject({
+      method: 'POST',
+      url: '/api/records/contacts',
+      headers,
+      payload: { name: '张三', status: '启用' },
+    });
     assert.equal(result.statusCode, 201, result.body);
   } finally {
     await first.app.close();
   }
   const second = await start();
   t.after(() => second.app.close());
-  const response = await second.app.inject({ method: 'GET', url: '/api/records/contacts' });
+  const response = await second.app.inject({
+    method: 'GET',
+    url: '/api/records/contacts',
+    headers: second.auth.authHeaders({
+      sub: 'rapid-user',
+      tenantId: 'rapid-tenant',
+      appId: 'rapid-app',
+      roles: ['user'],
+    }),
+  });
   assert.equal(response.json().data.items[0].values.name, '张三');
 });

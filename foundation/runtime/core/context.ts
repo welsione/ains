@@ -4,6 +4,7 @@ export interface TenantContext {
   tenantId: string;
   appId: string;
   userId?: string;
+  roles?: readonly ('user' | 'operator' | 'worker')[];
 }
 
 /** Compatibility alias kept for callers migrated from the single-module template. */

@@ -2,9 +2,11 @@
   "format": 1,
   "name": "ains-application-template",
   "files": [
+    ".agents/skills/ains-dev/SKILL.md",
     ".env.example",
     ".github/workflows/ci.yml",
     ".gitignore",
+    "AGENTS.md",
     "README.md",
     "ains.config.json",
     "apps/server/src/main.ts",
@@ -17,6 +19,7 @@
     "package.json",
     "pnpm-lock.yaml",
     "scripts/demo.sh",
+    "scripts/dev.mjs",
     "tests/api.test.ts",
     "tests/e2e/e2e-check.mjs",
     "tests/e2e/record-check.mjs",
@@ -43,7 +46,7 @@
     "playwright-report"
   ],
   "identity": {
-    "packageDescription": "{{title}} \u2014 AI \u539f\u751f\u5f00\u53d1\u811a\u624b\u67b6\u5e94\u7528\uff08contract-first template)",
+    "packageDescription": "{{title}} — AI 原生开发脚手架应用（contract-first template)",
     "files": [
       {
         "path": "README.md",

@@ -108,7 +108,7 @@ export function buildWorkflowManagement(
     };
     const count = Number(row.count);
     counts.total += count;
-    if (row.state === 'RUNNING') counts.running += count;
+    if (row.state === 'RUNNING' || row.state === 'PENDING_RECONCILIATION') counts.running += count;
     if (row.state === 'COMPLETED') counts.completed += count;
     if (row.state === 'FAILED') counts.failed += count;
     if (row.state === 'CANCELLED') counts.cancelled += count;
@@ -345,7 +345,8 @@ export class PolicyManagementService {
     const rows = this.db
       .prepare(
         `SELECT id, business_key, workflow_id, workflow_version, current_step, state, definition_json
-         FROM processes WHERE tenant_id = ? AND app_id = ? AND state = 'RUNNING'`,
+         FROM processes WHERE tenant_id = ? AND app_id = ?
+           AND state IN ('RUNNING', 'PENDING_RECONCILIATION')`,
       )
       .all(context.tenantId, context.appId) as Array<{
       id: string;

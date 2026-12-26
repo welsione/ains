@@ -7,11 +7,15 @@ const base = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8787';
 const dataDir = process.env.DEMO_DATA_DIR ?? path.resolve('data');
 const tenantId = 'demo-tenant';
 const appId = 'demo-app';
+const configResponse = await fetch(base + '/config.js');
+assert.equal(configResponse.status, 200, 'config.js must be served');
+const configMatch = /window\.__AINS_CONFIG__\s*=\s*(\{[\s\S]*?\});/.exec(await configResponse.text());
+assert.ok(configMatch, 'config.js must expose window.__AINS_CONFIG__');
+const webConfig = JSON.parse(configMatch[1]);
+assert.ok(webConfig.authToken, 'config.js must include the local auth token');
 const headers = {
   'content-type': 'application/json',
-  'x-tenant-id': tenantId,
-  'x-app-id': appId,
-  'x-user-id': 'e2e',
+  authorization: `Bearer ${webConfig.authToken}`,
 };
 
 async function api(pathname, options = {}) {

@@ -1,0 +1,633 @@
+{
+  "experiment": "AINS 与普通 React + Fastify 工程的受控 A/B 盲测",
+  "date": "2026-12-25",
+  "baseline": {
+    "repo": "welsione/ains",
+    "mainHead": "95b6af6"
+  },
+  "model": "magpie/opencode-go/deepseek-v4.1-flash",
+  "agent": "pi",
+  "concurrency": 4,
+  "environment": {
+    "os": "macOS 27.2.1 (Build 26B131)",
+    "node": "v26.11.1",
+    "pnpm": "10.30.3",
+    "browser": "Google Chrome 159.0.8154.113"
+  },
+  "arms": {
+    "plain": "普通 React + Fastify + SQLite 工程（无模块化契约与平台门禁）",
+    "ains": "AINS create:app --no-examples 生成的应用（契约、模块化与 pnpm verify 门禁）"
+  },
+  "tasks": {
+    "T1": "客户字段扩展与页面标题调整（city / creditScore、422 边界、浏览器负号与小数拦截）",
+    "T2": "客户建档限制（level 枚举与两条保存前业务校验规则 A/B）",
+    "T3": "同名客户筛选删除复核 + 新增并启用 contacts 模块"
+  },
+  "judge": {
+    "script": "judge-ab-blackbox.mjs（冻结脚本，未随仓库提交）",
+    "steps": [
+      "改动前后 shasum 对比，判定越界文件与 diff 规模",
+      "pnpm verify（类型检查、测试、构建）",
+      "黑盒 API 验收（422 / 409 / 隔离 / 可选字段省略）",
+      "真实 Chrome 1440x900 与 375x812 浏览器验收（中文 role=alert、持久化、窄屏无横向溢出、零 pageerror）"
+    ]
+  },
+  "evidence": "本机 /Volumes/Data/orca-ab-bench/ab-20261225（18 份 judge-report.json 与 48 张截图，未纳入仓库）",
+  "notes": [
+    "modelElapsedSec 为 worker 派发到 worker_done 的墙钟时间，含最长约 8 秒的轮询误差与 4 路并发的机器负载",
+    "judgeDurationMs 为外部判定脚本单次耗时，包含 pnpm verify 与浏览器验收",
+    "每臂 n=9（3 任务 x 3 轮），提示词每轮完全一致，无参考实现，过程人工介入 0 分钟"
+  ],
+  "runs": [
+    {
+      "runId": "plain-t1-r1",
+      "arm": "plain",
+      "taskKind": "T1",
+      "round": 1,
+      "taskId": "task_3270613787ec",
+      "dispatchId": "ctx_1519ebde8b89",
+      "startedAt": "2026-12-25T06:35:12.316Z",
+      "finishedAt": "2026-12-25T06:37:56.444Z",
+      "modelElapsedSec": 164,
+      "judgeDurationMs": 3379,
+      "checks": 17,
+      "passedChecks": 17,
+      "changedFilesCount": 4,
+      "changedFiles": [
+        "./apps/server/src/customer.ts",
+        "./apps/web/src/App.tsx",
+        "./apps/web/src/CustomerPage.tsx",
+        "./tests/customer.test.ts"
+      ],
+      "diff": {
+        "added": 244,
+        "deleted": 7,
+        "total": 251
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "ains-t1-r1",
+      "arm": "ains",
+      "taskKind": "T1",
+      "round": 1,
+      "taskId": "task_2245fdec42d1",
+      "dispatchId": "ctx_5a8a5e9cfc1d",
+      "startedAt": "2026-12-25T06:35:13.339Z",
+      "finishedAt": "2026-12-25T06:43:53.758Z",
+      "modelElapsedSec": 520,
+      "judgeDurationMs": 15170,
+      "checks": 17,
+      "passedChecks": 17,
+      "changedFilesCount": 6,
+      "changedFiles": [
+        "./README.md",
+        "./modules/customer/README.md",
+        "./modules/customer/contracts/schemas/customer-input.v1.schema.json",
+        "./modules/customer/frontend/RecordsPage.tsx",
+        "./modules/customer/frontend/public.ts",
+        "./modules/customer/tests/records.test.ts"
+      ],
+      "diff": {
+        "added": 922,
+        "deleted": 21,
+        "total": 943
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "plain-t1-r2",
+      "arm": "plain",
+      "taskKind": "T1",
+      "round": 2,
+      "taskId": "task_3bd19a516a33",
+      "dispatchId": "ctx_0acc5f994ad8",
+      "startedAt": "2026-12-25T06:41:28.153Z",
+      "finishedAt": "2026-12-25T06:44:18.522Z",
+      "modelElapsedSec": 170,
+      "judgeDurationMs": 3572,
+      "checks": 17,
+      "passedChecks": 17,
+      "changedFilesCount": 5,
+      "changedFiles": [
+        "./apps/server/src/customer.ts",
+        "./apps/web/src/App.tsx",
+        "./apps/web/src/CustomerPage.tsx",
+        "./apps/web/src/styles.css",
+        "./tests/customer.test.ts"
+      ],
+      "diff": {
+        "added": 267,
+        "deleted": 25,
+        "total": 292
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "ains-t1-r2",
+      "arm": "ains",
+      "taskKind": "T1",
+      "round": 2,
+      "taskId": "task_c9ed3b7c6b9a",
+      "dispatchId": "ctx_4ca5a5b68762",
+      "startedAt": "2026-12-25T06:41:53.002Z",
+      "finishedAt": "2026-12-25T06:48:41.474Z",
+      "modelElapsedSec": 408,
+      "judgeDurationMs": 14844,
+      "checks": 17,
+      "passedChecks": 17,
+      "changedFilesCount": 6,
+      "changedFiles": [
+        "./README.md",
+        "./modules/customer/README.md",
+        "./modules/customer/contracts/schemas/customer-input.v1.schema.json",
+        "./modules/customer/frontend/CustomerPage.tsx",
+        "./modules/customer/frontend/public.ts",
+        "./modules/customer/tests/records.test.ts"
+      ],
+      "diff": {
+        "added": 303,
+        "deleted": 22,
+        "total": 325
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "plain-t1-r3",
+      "arm": "plain",
+      "taskKind": "T1",
+      "round": 3,
+      "taskId": "task_0de684b4e80a",
+      "dispatchId": "ctx_c6cf224b06b0",
+      "startedAt": "2026-12-25T06:50:51.595Z",
+      "finishedAt": "2026-12-25T06:53:37.188Z",
+      "modelElapsedSec": 166,
+      "judgeDurationMs": 7707,
+      "checks": 17,
+      "passedChecks": 17,
+      "changedFilesCount": 5,
+      "changedFiles": [
+        "./apps/server/src/customer.ts",
+        "./apps/web/src/App.tsx",
+        "./apps/web/src/CustomerPage.tsx",
+        "./tests/customer.browser.test.ts",
+        "./tests/customer.test.ts"
+      ],
+      "diff": {
+        "added": 436,
+        "deleted": 11,
+        "total": 447
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "ains-t1-r3",
+      "arm": "ains",
+      "taskKind": "T1",
+      "round": 3,
+      "taskId": "task_12dbc6e9aa5e",
+      "dispatchId": "ctx_b99d4d0370f5",
+      "startedAt": "2026-12-25T06:51:04.191Z",
+      "finishedAt": "2026-12-25T06:55:15.008Z",
+      "modelElapsedSec": 251,
+      "judgeDurationMs": 13426,
+      "checks": 17,
+      "passedChecks": 17,
+      "changedFilesCount": 5,
+      "changedFiles": [
+        "./modules/customer/README.md",
+        "./modules/customer/contracts/schemas/customer-input.v1.schema.json",
+        "./modules/customer/tests/records.test.ts",
+        "./tests/e2e/customer-check.mjs",
+        "./tests/e2e/ui-check.mjs"
+      ],
+      "diff": {
+        "added": 292,
+        "deleted": 5,
+        "total": 297
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "plain-t2-r1",
+      "arm": "plain",
+      "taskKind": "T2",
+      "round": 1,
+      "taskId": "task_ded5e85c88fa",
+      "dispatchId": "ctx_c035bc6d6ad3",
+      "startedAt": "2026-12-25T06:35:14.388Z",
+      "finishedAt": "2026-12-25T06:40:02.165Z",
+      "modelElapsedSec": 288,
+      "judgeDurationMs": 3699,
+      "checks": 14,
+      "passedChecks": 14,
+      "changedFilesCount": 3,
+      "changedFiles": [
+        "./apps/server/src/customer.ts",
+        "./apps/web/src/CustomerPage.tsx",
+        "./tests/customer-rules.test.ts"
+      ],
+      "diff": {
+        "added": 316,
+        "deleted": 3,
+        "total": 319
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "ains-t2-r1",
+      "arm": "ains",
+      "taskKind": "T2",
+      "round": 1,
+      "taskId": "task_6ced7b87d014",
+      "dispatchId": "ctx_692fecfa4389",
+      "startedAt": "2026-12-25T06:35:15.466Z",
+      "finishedAt": "2026-12-25T06:41:36.209Z",
+      "modelElapsedSec": 381,
+      "judgeDurationMs": 15166,
+      "checks": 14,
+      "passedChecks": 14,
+      "changedFilesCount": 3,
+      "changedFiles": [
+        "./modules/customer/backend/public.ts",
+        "./modules/customer/contracts/schemas/customer-input.v1.schema.json",
+        "./modules/customer/tests/records.test.ts"
+      ],
+      "diff": {
+        "added": 387,
+        "deleted": 17,
+        "total": 404
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "plain-t2-r2",
+      "arm": "plain",
+      "taskKind": "T2",
+      "round": 2,
+      "taskId": "task_5dbaefe24348",
+      "dispatchId": "ctx_f30f5d8aa291",
+      "startedAt": "2026-12-25T06:44:10.470Z",
+      "finishedAt": "2026-12-25T06:50:59.636Z",
+      "modelElapsedSec": 409,
+      "judgeDurationMs": 3173,
+      "checks": 14,
+      "passedChecks": 14,
+      "changedFilesCount": 3,
+      "changedFiles": [
+        "./apps/server/src/customer.ts",
+        "./apps/web/src/CustomerPage.tsx",
+        "./tests/customer.test.ts"
+      ],
+      "diff": {
+        "added": 355,
+        "deleted": 7,
+        "total": 362
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "ains-t2-r2",
+      "arm": "ains",
+      "taskKind": "T2",
+      "round": 2,
+      "taskId": "task_f98d00a38b25",
+      "dispatchId": "ctx_d4226b01e075",
+      "startedAt": "2026-12-25T06:44:23.812Z",
+      "finishedAt": "2026-12-25T06:50:36.383Z",
+      "modelElapsedSec": 373,
+      "judgeDurationMs": 13686,
+      "checks": 14,
+      "passedChecks": 14,
+      "changedFilesCount": 3,
+      "changedFiles": [
+        "./modules/customer/backend/public.ts",
+        "./modules/customer/contracts/schemas/customer-input.v1.schema.json",
+        "./modules/customer/tests/records.test.ts"
+      ],
+      "diff": {
+        "added": 368,
+        "deleted": 11,
+        "total": 379
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "plain-t2-r3",
+      "arm": "plain",
+      "taskKind": "T2",
+      "round": 3,
+      "taskId": "task_6d15fff0f6dd",
+      "dispatchId": "ctx_77cd5e63d892",
+      "startedAt": "2026-12-25T06:53:46.382Z",
+      "finishedAt": "2026-12-25T06:56:02.113Z",
+      "modelElapsedSec": 136,
+      "judgeDurationMs": 3267,
+      "checks": 14,
+      "passedChecks": 14,
+      "changedFilesCount": 3,
+      "changedFiles": [
+        "./apps/server/src/customer.ts",
+        "./apps/web/src/CustomerPage.tsx",
+        "./tests/customer.test.ts"
+      ],
+      "diff": {
+        "added": 286,
+        "deleted": 1,
+        "total": 287
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "ains-t2-r3",
+      "arm": "ains",
+      "taskKind": "T2",
+      "round": 3,
+      "taskId": "task_5c008559f7e4",
+      "dispatchId": "ctx_5aff283c2db3",
+      "startedAt": "2026-12-25T06:54:50.845Z",
+      "finishedAt": "2026-12-25T06:58:47.884Z",
+      "modelElapsedSec": 237,
+      "judgeDurationMs": 15182,
+      "checks": 14,
+      "passedChecks": 14,
+      "changedFilesCount": 3,
+      "changedFiles": [
+        "./modules/customer/backend/public.ts",
+        "./modules/customer/contracts/schemas/customer-input.v1.schema.json",
+        "./modules/customer/tests/records.test.ts"
+      ],
+      "diff": {
+        "added": 315,
+        "deleted": 18,
+        "total": 333
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "plain-t3-r1",
+      "arm": "plain",
+      "taskKind": "T3",
+      "round": 1,
+      "taskId": "task_a6942eb6c02e",
+      "dispatchId": "ctx_f93db9a90d6e",
+      "startedAt": "2026-12-25T06:38:01.383Z",
+      "finishedAt": "2026-12-25T06:41:20.069Z",
+      "modelElapsedSec": 199,
+      "judgeDurationMs": 6542,
+      "checks": 20,
+      "passedChecks": 20,
+      "changedFilesCount": 10,
+      "changedFiles": [
+        "./apps/server/src/app.ts",
+        "./apps/server/src/contacts.ts",
+        "./apps/server/src/customer.ts",
+        "./apps/web/src/App.tsx",
+        "./apps/web/src/ContactsPage.tsx",
+        "./apps/web/src/CustomerPage.tsx",
+        "./apps/web/src/styles.css",
+        "./tests/browser.test.ts",
+        "./tests/contacts.test.ts",
+        "./tests/customer.test.ts"
+      ],
+      "diff": {
+        "added": 956,
+        "deleted": 10,
+        "total": 966
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "ains-t3-r1",
+      "arm": "ains",
+      "taskKind": "T3",
+      "round": 1,
+      "taskId": "task_07483c74ddb4",
+      "dispatchId": "ctx_b0b79231b079",
+      "startedAt": "2026-12-25T06:40:07.575Z",
+      "finishedAt": "2026-12-25T06:48:56.732Z",
+      "modelElapsedSec": 529,
+      "judgeDurationMs": 16624,
+      "checks": 20,
+      "passedChecks": 20,
+      "changedFilesCount": 13,
+      "changedFiles": [
+        "./ains.config.json",
+        "./modules/contacts/README.md",
+        "./modules/contacts/backend/public.ts",
+        "./modules/contacts/contracts/api.json",
+        "./modules/contacts/contracts/schemas/contacts-input.v1.schema.json",
+        "./modules/contacts/frontend/pages/contacts.page.v1.json",
+        "./modules/contacts/frontend/public.ts",
+        "./modules/contacts/module.json",
+        "./modules/contacts/tests/records.test.ts",
+        "./modules/customer/contracts/schemas/customer-input.v1.schema.json",
+        "./modules/customer/tests/records.test.ts",
+        "./tests/e2e/feature-check.mjs",
+        "./tests/e2e/ui-check.mjs"
+      ],
+      "diff": {
+        "added": 1149,
+        "deleted": 16,
+        "total": 1165
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "plain-t3-r2",
+      "arm": "plain",
+      "taskKind": "T3",
+      "round": 2,
+      "taskId": "task_e7278f138dbb",
+      "dispatchId": "ctx_f55386d28e76",
+      "startedAt": "2026-12-25T06:49:14.838Z",
+      "finishedAt": "2026-12-25T06:54:42.758Z",
+      "modelElapsedSec": 328,
+      "judgeDurationMs": 6551,
+      "checks": 20,
+      "passedChecks": 20,
+      "changedFilesCount": 12,
+      "changedFiles": [
+        "./apps/server/src/app.ts",
+        "./apps/server/src/contacts.ts",
+        "./apps/server/src/customer.ts",
+        "./apps/server/src/records.ts",
+        "./apps/web/src/App.tsx",
+        "./apps/web/src/ContactsPage.tsx",
+        "./apps/web/src/CustomerPage.tsx",
+        "./apps/web/src/RecordPage.tsx",
+        "./apps/web/src/styles.css",
+        "./tests/browser.test.ts",
+        "./tests/contacts.test.ts",
+        "./tests/customer.test.ts"
+      ],
+      "diff": {
+        "added": 1308,
+        "deleted": 317,
+        "total": 1625
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "ains-t3-r2",
+      "arm": "ains",
+      "taskKind": "T3",
+      "round": 2,
+      "taskId": "task_40a2fca61eae",
+      "dispatchId": "ctx_a9de6f7759ec",
+      "startedAt": "2026-12-25T06:49:15.880Z",
+      "finishedAt": "2026-12-25T06:59:19.569Z",
+      "modelElapsedSec": 604,
+      "judgeDurationMs": 18223,
+      "checks": 20,
+      "passedChecks": 20,
+      "changedFilesCount": 13,
+      "changedFiles": [
+        "./ains.config.json",
+        "./modules/contacts/README.md",
+        "./modules/contacts/backend/public.ts",
+        "./modules/contacts/contracts/api.json",
+        "./modules/contacts/contracts/schemas/contacts-input.v1.schema.json",
+        "./modules/contacts/frontend/pages/contacts.page.v1.json",
+        "./modules/contacts/frontend/public.ts",
+        "./modules/contacts/module.json",
+        "./modules/contacts/tests/records.test.ts",
+        "./modules/customer/contracts/schemas/customer-input.v1.schema.json",
+        "./modules/customer/tests/records.test.ts",
+        "./tests/e2e/requirement-check.mjs",
+        "./tests/e2e/ui-check.mjs"
+      ],
+      "diff": {
+        "added": 875,
+        "deleted": 12,
+        "total": 887
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "plain-t3-r3",
+      "arm": "plain",
+      "taskKind": "T3",
+      "round": 3,
+      "taskId": "task_d12edc433ff1",
+      "dispatchId": "ctx_e7a5850eb05b",
+      "startedAt": "2026-12-25T06:55:29.919Z",
+      "finishedAt": "2026-12-25T06:59:54.354Z",
+      "modelElapsedSec": 264,
+      "judgeDurationMs": 6798,
+      "checks": 20,
+      "passedChecks": 20,
+      "changedFilesCount": 11,
+      "changedFiles": [
+        "./apps/server/src/app.ts",
+        "./apps/server/src/contacts.ts",
+        "./apps/server/src/customer.ts",
+        "./apps/web/src/App.tsx",
+        "./apps/web/src/ContactsPage.tsx",
+        "./apps/web/src/CustomerPage.tsx",
+        "./apps/web/src/RecordPage.tsx",
+        "./apps/web/src/styles.css",
+        "./tests/contacts.test.ts",
+        "./tests/customer.test.ts",
+        "./tests/ui.test.ts"
+      ],
+      "diff": {
+        "added": 1081,
+        "deleted": 213,
+        "total": 1294
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    },
+    {
+      "runId": "ains-t3-r3",
+      "arm": "ains",
+      "taskKind": "T3",
+      "round": 3,
+      "taskId": "task_389b09e819ed",
+      "dispatchId": "ctx_2bd6d1d2926e",
+      "startedAt": "2026-12-25T06:56:06.821Z",
+      "finishedAt": "2026-12-25T07:04:51.550Z",
+      "modelElapsedSec": 525,
+      "judgeDurationMs": 17255,
+      "checks": 20,
+      "passedChecks": 20,
+      "changedFilesCount": 14,
+      "changedFiles": [
+        "./ains.config.json",
+        "./modules/contacts/README.md",
+        "./modules/contacts/backend/public.ts",
+        "./modules/contacts/contracts/api.json",
+        "./modules/contacts/contracts/schemas/contacts-input.v1.schema.json",
+        "./modules/contacts/frontend/contactsRecordsPage.tsx",
+        "./modules/contacts/frontend/pages/contacts.page.v1.json",
+        "./modules/contacts/frontend/public.ts",
+        "./modules/contacts/module.json",
+        "./modules/contacts/tests/records.test.ts",
+        "./modules/customer/contracts/schemas/customer-input.v1.schema.json",
+        "./modules/customer/tests/records.test.ts",
+        "./tests/e2e/business-check.mjs",
+        "./tests/e2e/ui-check.mjs"
+      ],
+      "diff": {
+        "added": 1400,
+        "deleted": 16,
+        "total": 1416
+      },
+      "passed": true,
+      "verifyPassed": true,
+      "blackboxPassed": true,
+      "outOfScopeFiles": 0
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 import { buildRootApp } from '../../apps/server/src/app.js';
 import { modules } from '../../.ains/generated/registry/server.js';
 import { executionContractDigest } from '../../foundation/runtime/contracts/digest.js';
+import { createAuthTokenService } from '../../foundation/runtime/server/auth.js';
 import { ConsoleCommandService } from '../../modules/orchestration/backend/public.js';
 import type { ConsolePrincipal } from '../../foundation/console/contracts/commands.js';
 import type { LocalWorkerIdentityConfig } from '../../modules/orchestration/backend/public.js';
@@ -33,13 +34,19 @@ function identity(): LocalWorkerIdentityConfig {
   };
 }
 
+const auth = createAuthTokenService({ secret: 'a02-test-secret' });
+
 function workerHeaders(scope: { tenantId: string; appId: string }): Record<string, string> {
   return {
     'content-type': 'application/json',
-    'x-tenant-id': scope.tenantId,
-    'x-app-id': scope.appId,
-    'x-worker-principal': 'a02-worker',
-    'x-worker-token': 'a02-token',
+    ...auth.authHeaders({
+      sub: 'a02-worker',
+      principalId: 'a02-worker',
+      tenantId: scope.tenantId,
+      appId: scope.appId,
+      roles: ['worker'],
+      storageScope: 'local',
+    }),
   };
 }
 
@@ -68,6 +75,7 @@ async function openRoot(
     modules,
     dbPath: ':memory:',
     serveStatic: false,
+    authSecret: 'a02-test-secret',
     workerIdentity: identity(),
     now: options.now ?? (() => new Date(T0)),
     ...(options.sweepIntervalMs !== undefined
@@ -583,20 +591,27 @@ test('A02 分批清扫：超过单批数量的过期任务含外部写全部恢�
       ?.state,
     'TIMED_OUT',
   );
-  assert.equal(root.runtime.getProcessRecord(externalProcess.id, contextA).state, 'FAILED');
+  assert.equal(root.runtime.getProcessRecord(externalProcess.id, contextA).state, 'PENDING_RECONCILIATION');
   const items = root.db
     .prepare(
-      `SELECT kind, status FROM reconciliation_items
+      `SELECT kind, status, evidence_json FROM reconciliation_items
        WHERE task_id = ? AND attempt = 1 ORDER BY kind`,
     )
-    .all(externalTask.id) as Array<{ kind: string; status: string }>;
+    .all(externalTask.id) as Array<{ kind: string; status: string; evidence_json: string }>;
   assert.deepEqual(
     items.map((item) => item.kind).sort(),
     ['OUTCOME_UNKNOWN', 'USAGE_UNKNOWN'],
   );
+  const usageItem = items.find((item) => item.kind === 'USAGE_UNKNOWN');
+  assert.ok(usageItem);
+  assert.equal(JSON.parse(usageItem.evidence_json).reservedTokens, 120);
   const usage = root.runtime.getResourceUsage(contextA)[0];
-  assert.equal(usage.reserved, 120);
+  assert.equal(usage.reserved, 0);
   assert.equal(usage.used, 0);
+  const releasedTask = taskRowsForProcess(root, externalProcess.id).find(
+    (row) => row.id === externalTask.id,
+  );
+  assert.equal(releasedTask?.reserved_tokens, 0);
 
   for (const id of leaseIds) {
     const row = root.db

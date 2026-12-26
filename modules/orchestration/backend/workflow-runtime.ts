@@ -54,6 +54,7 @@ import {
   type WorkflowStep,
 } from './types.js';
 import type { WorkflowRegistry } from './workflow-registry.js';
+import type { TaskQueueNotifier } from './notifier.js';
 import { legacyMatch, validateLegacyTaskTypes } from './task-selectors.js';
 import type { TaskSelector } from '../../governance/backend/public.js';
 
@@ -135,6 +136,68 @@ interface EventRow {
   created_at: string;
 }
 
+interface ReconciliationItemRow {
+  id: number;
+  item_id: string;
+  environment: string;
+  tenant_id: string;
+  app_id: string;
+  process_id: string;
+  task_id: string;
+  attempt: number;
+  operation_id: string | null;
+  capability_key: string | null;
+  capability_version: number | null;
+  kind: string;
+  reason: string;
+  evidence_json: string | null;
+  status: string;
+  resolution_json: string | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ReconciliationResolution =
+  | 'CONFIRMED_SUCCEEDED'
+  | 'CONFIRMED_FAILED'
+  | 'RETRY';
+
+export interface ReconcileItemInput {
+  resolution: ReconciliationResolution;
+  output?: Record<string, unknown>;
+  error?: TaskError;
+  reason?: string;
+  idempotencyKey?: string;
+}
+
+export interface ReconciliationItemView {
+  itemId: string;
+  processId: string;
+  taskId: string;
+  attempt: number;
+  operationId: string | null;
+  capabilityKey: string | null;
+  capabilityVersion: number | null;
+  kind: string;
+  reason: string;
+  evidence: unknown | null;
+  status: string;
+  resolution: string | null;
+  resolutionDetails: Record<string, unknown> | null;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReconcileItemResult {
+  item: ReconciliationItemView;
+  process: ProcessRecord;
+  idempotent: boolean;
+}
+
 export interface StartResult {
   process: ProcessRecord;
   idempotent: boolean;
@@ -151,6 +214,8 @@ export interface RuntimeOptions {
   queueWaitMs?: number;
   environment?: string;
   policies?: RuntimePolicies;
+  notifier?: TaskQueueNotifier;
+  onTaskEnqueued?: (tenantId: string, appId: string) => void;
   now?: () => Date;
 }
 
@@ -257,6 +322,30 @@ function mapEvent(row: EventRow): EventRecord {
   };
 }
 
+function mapReconciliationItem(row: ReconciliationItemRow): ReconciliationItemView {
+  const details = parseJson<Record<string, unknown> | null>(row.resolution_json, null);
+  return {
+    itemId: row.item_id,
+    processId: row.process_id,
+    taskId: row.task_id,
+    attempt: row.attempt,
+    operationId: row.operation_id,
+    capabilityKey: row.capability_key,
+    capabilityVersion: row.capability_version,
+    kind: row.kind,
+    reason: row.reason,
+    evidence: parseJson<unknown | null>(row.evidence_json, null),
+    status: row.status,
+    resolution:
+      details && typeof details.resolution === 'string' ? details.resolution : null,
+    resolutionDetails: details,
+    resolvedAt: row.resolved_at,
+    resolvedBy: row.resolved_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 function capabilityPinFor(
   process: ProcessRow,
   stepId: string,
@@ -277,6 +366,10 @@ export class WorkflowRuntime {
   private readonly queueWaitMs: number;
   private readonly environment: string;
   private readonly policies: RuntimePolicies | undefined;
+  private readonly notifier: TaskQueueNotifier | undefined;
+  private readonly onTaskEnqueued:
+    | ((tenantId: string, appId: string) => void)
+    | undefined;
 
   constructor(options: RuntimeOptions) {
     this.db = options.db;
@@ -298,6 +391,21 @@ export class WorkflowRuntime {
       { now: this.now },
     );
     this.policies = options.policies;
+    this.notifier = options.notifier;
+    this.onTaskEnqueued = options.onTaskEnqueued;
+  }
+
+  private notifyTaskQueued(tenantId: string, appId: string, availableAt?: string): void {
+    if (this.notifier) {
+      const delayMs =
+        availableAt === undefined ? 0 : Date.parse(availableAt) - this.now().getTime();
+      if (Number.isFinite(delayMs) && delayMs > 0) {
+        this.notifier.notifyAt(tenantId, appId, delayMs);
+      } else {
+        this.notifier.notify(tenantId, appId);
+      }
+    }
+    this.onTaskEnqueued?.(tenantId, appId);
   }
 
   private timestamp(): string {
@@ -564,6 +672,7 @@ export class WorkflowRuntime {
       },
       at,
     );
+    this.notifyTaskQueued(process.tenant_id, process.app_id, availableAt);
     return { ok: true, taskId };
   }
 
@@ -639,10 +748,11 @@ export class WorkflowRuntime {
       .prepare(
         `UPDATE processes
          SET state = 'FAILED', error_json = ?, updated_at = ?
-         WHERE id = ? AND state = 'RUNNING'`,
+         WHERE id = ? AND state IN ('RUNNING', 'PENDING_RECONCILIATION')`,
       )
       .run(stableJson(error), at, process.id);
     if (Number(updated.changes) === 1) {
+      this.releaseProcessReservations(process.id);
       this.addEvent(
         process.id,
         { tenantId: process.tenant_id, appId: process.app_id },
@@ -651,6 +761,63 @@ export class WorkflowRuntime {
         at,
       );
     }
+  }
+
+  private advanceAfterStepSuccess(
+    task: TaskRow,
+    process: ProcessRow,
+    definition: WorkflowDefinition,
+    step: WorkflowStep,
+    outputJson: string,
+    ctx: WorkflowContext,
+    at: string,
+  ): { failures: unknown; message: string } | null {
+    if (step.next === null) {
+      this.db
+        .prepare(
+          `UPDATE processes
+           SET state = 'COMPLETED', current_step = NULL, output_json = ?, error_json = NULL, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(outputJson, at, process.id);
+      this.addEvent(process.id, ctx, 'process.completed', {}, at);
+      return null;
+    }
+    const nextStep = this.stepFor(definition, step.next);
+    this.db
+      .prepare(`UPDATE processes SET current_step = ?, updated_at = ? WHERE id = ?`)
+      .run(nextStep.id, at, process.id);
+    let nextInputJson = outputJson;
+    if (isCapabilityStep(nextStep)) {
+      const outputs = this.loadSucceededStepOutputs(process.id);
+      outputs.set(step.id, JSON.parse(outputJson) as unknown);
+      try {
+        const nextInput = this.buildBoundInput(process, definition, nextStep, outputs);
+        nextInputJson = stableJson(nextInput);
+      } catch (error) {
+        const taskError: TaskError = {
+          code: 'CONTRACT_VIOLATION',
+          message: error instanceof Error ? error.message : String(error),
+          retryable: false,
+        };
+        this.failProcess(process, taskError, at);
+        return {
+          failures: (error as { details?: unknown }).details ?? [],
+          message: taskError.message,
+        };
+      }
+    }
+    const enqueued = this.enqueueTask(
+      process,
+      nextStep,
+      1,
+      nextInputJson,
+      at,
+      at,
+      task.storage_scope ?? null,
+    );
+    if (!enqueued.ok) this.failProcess(process, enqueued.error, at);
+    return null;
   }
 
   startProcess(params: {
@@ -1137,60 +1304,16 @@ export class WorkflowRuntime {
         at,
       );
 
-      if (step.next === null) {
-        this.db
-          .prepare(
-            `UPDATE processes
-             SET state = 'COMPLETED', current_step = NULL, output_json = ?, error_json = NULL, updated_at = ?
-             WHERE id = ?`,
-          )
-          .run(outputJson, at, process.id);
-        this.addEvent(process.id, ctx, 'process.completed', {}, at);
-      } else {
-        const nextStep = this.stepFor(definition, step.next);
-        this.db
-          .prepare(
-            `UPDATE processes SET current_step = ?, updated_at = ? WHERE id = ?`,
-          )
-          .run(nextStep.id, at, process.id);
-
-        let nextInputJson = outputJson;
-        if (isCapabilityStep(nextStep)) {
-          const outputs = this.loadSucceededStepOutputs(process.id);
-          outputs.set(step.id, JSON.parse(outputJson) as unknown);
-          try {
-            const nextInput = this.buildBoundInput(process, definition, nextStep, outputs);
-            nextInputJson = stableJson(nextInput);
-          } catch (error) {
-            const taskError: TaskError = {
-              code: 'CONTRACT_VIOLATION',
-              message: error instanceof Error ? error.message : String(error),
-              retryable: false,
-            };
-            this.failProcess(process, taskError, at);
-            contractViolation = {
-              failures: (error as { details?: unknown }).details ?? [],
-              message: taskError.message,
-            };
-            return {
-              task: mapTask(this.getTaskRow(task.id)!),
-              process: mapProcess(this.getProcessRow(process.id)!),
-              duplicate: false,
-            };
-          }
-        }
-
-        const enqueued = this.enqueueTask(
-          process,
-          nextStep,
-          1,
-          nextInputJson,
-          at,
-          at,
-          task.storage_scope ?? null,
-        );
-        if (!enqueued.ok) this.failProcess(process, enqueued.error, at);
-      }
+      const violation = this.advanceAfterStepSuccess(
+        task,
+        process,
+        definition,
+        step,
+        outputJson,
+        ctx,
+        at,
+      );
+      if (violation) contractViolation = violation;
 
       return {
         task: mapTask(this.getTaskRow(task.id)!),
@@ -1454,56 +1577,16 @@ export class WorkflowRuntime {
         nowIso,
       );
 
-      if (step.next === null) {
-        this.db
-          .prepare(
-            `UPDATE processes
-             SET state = 'COMPLETED', current_step = NULL, output_json = ?, error_json = NULL, updated_at = ?
-             WHERE id = ?`,
-          )
-          .run(outputJson, nowIso, process.id);
-        this.addEvent(process.id, ctx, 'process.completed', {}, nowIso);
-      } else {
-        const nextStep = this.stepFor(definition, step.next);
-        this.db
-          .prepare(`UPDATE processes SET current_step = ?, updated_at = ? WHERE id = ?`)
-          .run(nextStep.id, nowIso, process.id);
-        let nextInputJson = outputJson;
-        if (isCapabilityStep(nextStep)) {
-          const outputs = this.loadSucceededStepOutputs(process.id);
-          outputs.set(step.id, JSON.parse(outputJson) as unknown);
-          try {
-            const nextInput = this.buildBoundInput(process, definition, nextStep, outputs);
-            nextInputJson = stableJson(nextInput);
-          } catch (error) {
-            const taskError: TaskError = {
-              code: 'CONTRACT_VIOLATION',
-              message: error instanceof Error ? error.message : String(error),
-              retryable: false,
-            };
-            this.failProcess(process, taskError, nowIso);
-            contractViolation = {
-              failures: (error as { details?: unknown }).details ?? [],
-              message: taskError.message,
-            };
-            return {
-              task: mapTask(this.getTaskRow(task.id)!),
-              process: mapProcess(this.getProcessRow(process.id)!),
-              duplicate: false,
-            };
-          }
-        }
-        const enqueued = this.enqueueTask(
-          process,
-          nextStep,
-          1,
-          nextInputJson,
-          nowIso,
-          nowIso,
-          task.storage_scope ?? null,
-        );
-        if (!enqueued.ok) this.failProcess(process, enqueued.error, nowIso);
-      }
+      const violation = this.advanceAfterStepSuccess(
+        task,
+        process,
+        definition,
+        step,
+        outputJson,
+        ctx,
+        nowIso,
+      );
+      if (violation) contractViolation = violation;
 
       return {
         task: mapTask(this.getTaskRow(task.id)!),
@@ -1838,6 +1921,7 @@ export class WorkflowRuntime {
           },
           nowIso,
         );
+        this.releaseProcessReservations(process.id);
       } else {
         this.chargeReservation(task, null);
         this.db
@@ -1900,7 +1984,30 @@ export class WorkflowRuntime {
         },
         nowIso,
       );
-      this.failProcess(process, error, nowIso);
+      this.releaseProcessReservations(process.id);
+      const transitioned = this.db
+        .prepare(
+          `UPDATE processes
+           SET state = 'PENDING_RECONCILIATION', current_step = ?, error_json = ?, updated_at = ?
+           WHERE id = ? AND state = 'RUNNING'`,
+        )
+        .run(task.step_id, stableJson(error), nowIso, process.id);
+      if (Number(transitioned.changes) === 1) {
+        this.addEvent(
+          process.id,
+          { tenantId: process.tenant_id, appId: process.app_id },
+          'process.pending_reconciliation',
+          {
+            taskId: task.id,
+            stepId: task.step_id,
+            attempt: task.attempt,
+            operationId: task.operation_id,
+            error,
+            reconciliationItemIds: items,
+          },
+          nowIso,
+        );
+      }
       return;
     }
 
@@ -2143,15 +2250,22 @@ export class WorkflowRuntime {
     insert('OUTCOME_UNKNOWN', context.reason, {
       capabilityRef: context.capabilityRef,
       effects: context.effects,
+      reservedTokens: task.reserved_tokens,
       deadlineAt: task.deadline_at,
       timeoutMs: task.timeout_ms,
       attempt: task.attempt,
       operationId: task.operation_id,
+      taskId: task.id,
+      stepId: task.step_id,
     });
     insert('USAGE_UNKNOWN', 'USAGE_NOT_REPORTED', {
       capabilityRef: context.capabilityRef,
       reservedTokens: task.reserved_tokens,
       usageRecorded: false,
+      taskId: task.id,
+      stepId: task.step_id,
+      attempt: task.attempt,
+      operationId: task.operation_id,
     });
     return itemIds;
   }
@@ -2218,6 +2332,421 @@ export class WorkflowRuntime {
     ];
   }
 
+  reconcileItem(
+    context: WorkflowContext,
+    itemId: string,
+    input: ReconcileItemInput,
+  ): ReconcileItemResult {
+    assertTenantContext(context);
+    if (typeof itemId !== 'string' || itemId.trim().length === 0) {
+      throw badRequest('INVALID_RECONCILIATION_ITEM', 'itemId is required');
+    }
+    const resolution = input?.resolution;
+    if (
+      resolution !== 'CONFIRMED_SUCCEEDED' &&
+      resolution !== 'CONFIRMED_FAILED' &&
+      resolution !== 'RETRY'
+    ) {
+      throw badRequest(
+        'INVALID_RECONCILIATION_RESOLUTION',
+        `Unsupported reconciliation resolution: ${String(resolution)}`,
+      );
+    }
+    if (
+      input.output !== undefined &&
+      (!input.output || typeof input.output !== 'object' || Array.isArray(input.output))
+    ) {
+      throw badRequest('INVALID_RECONCILIATION_OUTPUT', 'output must be a JSON object');
+    }
+    if (
+      input.error !== undefined &&
+      (!input.error || typeof input.error !== 'object' || Array.isArray(input.error))
+    ) {
+      throw badRequest('INVALID_RECONCILIATION_ERROR', 'error must be a task error object');
+    }
+    if (
+      input.idempotencyKey !== undefined &&
+      (typeof input.idempotencyKey !== 'string' || input.idempotencyKey.length === 0)
+    ) {
+      throw badRequest(
+        'INVALID_RECONCILIATION_IDEMPOTENCY_KEY',
+        'idempotencyKey must be a non-empty string',
+      );
+    }
+
+    const at = this.timestamp();
+    let contractViolation: { failures: unknown; message: string } | null = null;
+
+    const result = runInTransaction(this.db, () => {
+      const row = this.db
+        .prepare(
+          `SELECT * FROM reconciliation_items
+           WHERE item_id = ? AND environment = ? AND tenant_id = ? AND app_id = ?`,
+        )
+        .get(itemId, this.environment, context.tenantId, context.appId) as
+        | ReconciliationItemRow
+        | undefined;
+      if (!row) throw notFound('reconciliation item');
+      const process = this.assertOwned(this.getProcessRow(row.process_id), context, 'process');
+
+      if (row.status === 'RESOLVED') {
+        const stored = parseJson<Record<string, unknown> | null>(row.resolution_json, null);
+        const storedResolution =
+          stored && typeof stored.resolution === 'string' ? stored.resolution : null;
+        if (storedResolution !== resolution) {
+          throw conflict(
+            'RECONCILIATION_CONFLICT',
+            'Reconciliation item already resolved with a different outcome',
+          );
+        }
+        if (input.idempotencyKey !== undefined) {
+          const storedKey =
+            stored && typeof stored.idempotencyKey === 'string'
+              ? stored.idempotencyKey
+              : null;
+          if (storedKey !== input.idempotencyKey) {
+            throw conflict(
+              'RECONCILIATION_CONFLICT',
+              'Reconciliation item already resolved with a different idempotency key',
+            );
+          }
+        }
+        return {
+          item: mapReconciliationItem(row),
+          process: mapProcess(process),
+          idempotent: true,
+        };
+      }
+      if (row.status !== 'OPEN') {
+        throw conflict(
+          'RECONCILIATION_CONFLICT',
+          `Reconciliation item is ${row.status} and cannot be resolved`,
+        );
+      }
+
+      const task = this.assertOwned(this.getTaskRow(row.task_id), context, 'task');
+      if (task.process_id !== process.id) {
+        throw notFound('task');
+      }
+
+      if (row.kind === 'USAGE_UNKNOWN') {
+        if (resolution === 'RETRY') {
+          throw badRequest(
+            'USAGE_RECONCILIATION_RETRY_FORBIDDEN',
+            'USAGE_UNKNOWN reconciliation items cannot trigger RETRY; resolve the paired OUTCOME_UNKNOWN item instead',
+          );
+        }
+        const usageResolutionPayload = {
+          resolution,
+          kind: 'USAGE_UNKNOWN',
+          usageOnly: true,
+          output: input.output ?? null,
+          error: input.error ?? null,
+          reason: input.reason ?? null,
+          idempotencyKey: input.idempotencyKey ?? null,
+        };
+        const updatedUsage = this.db
+          .prepare(
+            `UPDATE reconciliation_items
+             SET status = 'RESOLVED', resolution_json = ?, resolved_at = ?,
+                 resolved_by = ?, updated_at = ?
+             WHERE item_id = ? AND status = 'OPEN'`,
+          )
+          .run(
+            stableJson(usageResolutionPayload),
+            at,
+            context.userId ?? null,
+            at,
+            row.item_id,
+          );
+        if (Number(updatedUsage.changes) !== 1) {
+          throw conflict(
+            'RECONCILIATION_CONFLICT',
+            'Reconciliation item was resolved concurrently',
+          );
+        }
+        this.addEvent(
+          process.id,
+          context,
+          'reconciliation.resolved',
+          {
+            itemId: row.item_id,
+            kind: row.kind,
+            resolution,
+            usageOnly: true,
+            taskId: row.task_id,
+            stepId: task.step_id,
+            attempt: row.attempt,
+            operationId: row.operation_id,
+            reason: input.reason ?? null,
+            idempotencyKey: input.idempotencyKey ?? null,
+          },
+          at,
+        );
+        const finalUsageRow = this.db
+          .prepare('SELECT * FROM reconciliation_items WHERE item_id = ?')
+          .get(row.item_id) as unknown as ReconciliationItemRow;
+        const finalUsageProcess = this.getProcessRow(process.id)!;
+        return {
+          item: mapReconciliationItem(finalUsageRow),
+          process: mapProcess(finalUsageProcess),
+          idempotent: false,
+        };
+      }
+
+      const cancelledAuditOnly =
+        process.state === 'CANCELLED' && resolution === 'CONFIRMED_FAILED';
+      if (process.state !== 'PENDING_RECONCILIATION' && !cancelledAuditOnly) {
+        throw conflict(
+          'INVALID_RECONCILIATION_STATE',
+          `Process is ${process.state} and cannot resolve reconciliation items`,
+          { processState: process.state, resolution },
+        );
+      }
+
+      // Pre-validate output schema and downstream step input bindings BEFORE mutating any DB state.
+      if (resolution === 'CONFIRMED_SUCCEEDED') {
+        const definition = JSON.parse(process.definition_json) as WorkflowDefinition;
+        const step = this.stepFor(definition, task.step_id);
+        const candidateOutput = input.output ?? {};
+        const pin = capabilityPinFor(process, task.step_id);
+        const failures = task.capability_key
+          ? this.capabilities.validateSchema(pin?.contract.outputSchema ?? {}, candidateOutput)
+          : this.contracts.validate(
+              isCapabilityStep(step) ? '' : step.outputSchema,
+              candidateOutput,
+            );
+        if (failures.length > 0) {
+          throw contractError(
+            'CONTRACT_VIOLATION',
+            `output violates ${pin?.ref ?? (isCapabilityStep(step) ? task.step_id : step.outputSchema)}`,
+            { failures },
+          );
+        }
+        if (step.next !== null) {
+          const nextStep = this.stepFor(definition, step.next);
+          if (isCapabilityStep(nextStep)) {
+            const outputs = this.loadSucceededStepOutputs(process.id);
+            outputs.set(step.id, candidateOutput);
+            this.buildBoundInput(process, definition, nextStep, outputs);
+          }
+        }
+      }
+
+      const resolutionPayload = {
+        resolution,
+        output: input.output ?? null,
+        error: input.error ?? null,
+        reason: input.reason ?? null,
+        idempotencyKey: input.idempotencyKey ?? null,
+      };
+      const updated = this.db
+        .prepare(
+          `UPDATE reconciliation_items
+           SET status = 'RESOLVED', resolution_json = ?, resolved_at = ?,
+               resolved_by = ?, updated_at = ?
+           WHERE item_id = ? AND status = 'OPEN'`,
+        )
+        .run(
+          stableJson(resolutionPayload),
+          at,
+          context.userId ?? null,
+          at,
+          row.item_id,
+        );
+      if (Number(updated.changes) !== 1) {
+        throw conflict(
+          'RECONCILIATION_CONFLICT',
+          'Reconciliation item was resolved concurrently',
+        );
+      }
+
+      // Atomically settle the paired USAGE_UNKNOWN item for the same task attempt.
+      if (row.kind === 'OUTCOME_UNKNOWN') {
+        const pairedPayload = {
+          resolution,
+          linkedItemId: row.item_id,
+          autoSettled: true,
+          reason: input.reason ?? null,
+          idempotencyKey: input.idempotencyKey ?? null,
+        };
+        this.db
+          .prepare(
+            `UPDATE reconciliation_items
+             SET status = 'RESOLVED', resolution_json = ?, resolved_at = ?,
+                 resolved_by = ?, updated_at = ?
+             WHERE environment = ? AND tenant_id = ? AND app_id = ?
+               AND task_id = ? AND attempt = ? AND kind = 'USAGE_UNKNOWN' AND status = 'OPEN'`,
+          )
+          .run(
+            stableJson(pairedPayload),
+            at,
+            context.userId ?? null,
+            at,
+            this.environment,
+            context.tenantId,
+            context.appId,
+            row.task_id,
+            row.attempt,
+          );
+      }
+
+      if (resolution === 'CONFIRMED_SUCCEEDED') {
+        const output = input.output ?? {};
+        const outputJson = stableJson(output);
+        this.db
+          .prepare(
+            `UPDATE tasks
+             SET state = 'SUCCEEDED', output_json = ?, error_json = NULL, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(outputJson, at, task.id);
+        this.addEvent(
+          process.id,
+          context,
+          'task.succeeded',
+          {
+            taskId: task.id,
+            stepId: task.step_id,
+            taskType: task.task_type,
+            attempt: task.attempt,
+            operationId: task.operation_id,
+            execution: null,
+            usage: null,
+            reconciled: true,
+          },
+          at,
+        );
+        this.db
+          .prepare(
+            `UPDATE processes
+             SET state = 'RUNNING', current_step = ?, error_json = NULL, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(task.step_id, at, process.id);
+        const refreshed = this.getProcessRow(process.id)!;
+        const definition = JSON.parse(refreshed.definition_json) as WorkflowDefinition;
+        const step = this.stepFor(definition, task.step_id);
+        const violation = this.advanceAfterStepSuccess(
+          task,
+          refreshed,
+          definition,
+          step,
+          outputJson,
+          context,
+          at,
+        );
+        if (violation) contractViolation = violation;
+      } else if (resolution === 'CONFIRMED_FAILED') {
+        const resolvedError: TaskError = input.error ?? {
+          code: 'RECONCILIATION_CONFIRMED_FAILED',
+          message: input.reason ?? 'Reconciliation confirmed failure',
+          retryable: false,
+        };
+        this.db
+          .prepare(
+            `UPDATE tasks SET state = 'FAILED', error_json = ?, updated_at = ? WHERE id = ?`,
+          )
+          .run(stableJson(resolvedError), at, task.id);
+        this.addEvent(
+          process.id,
+          context,
+          'task.failed',
+          {
+            taskId: task.id,
+            stepId: task.step_id,
+            taskType: task.task_type,
+            attempt: task.attempt,
+            operationId: task.operation_id,
+            error: resolvedError,
+            reconciled: true,
+          },
+          at,
+        );
+        if (process.state === 'PENDING_RECONCILIATION') {
+          this.failProcess(process, resolvedError, at);
+        } else {
+          this.releaseProcessReservations(process.id);
+        }
+      } else {
+        this.db
+          .prepare(
+            `UPDATE processes
+             SET state = 'RUNNING', current_step = ?, error_json = NULL, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(task.step_id, at, process.id);
+        const refreshed = this.getProcessRow(process.id)!;
+        const definition = JSON.parse(refreshed.definition_json) as WorkflowDefinition;
+        const step = this.stepFor(definition, task.step_id);
+        this.releaseProcessReservations(process.id);
+        const enqueued = this.enqueueTask(
+          refreshed,
+          step,
+          task.attempt + 1,
+          task.input_json,
+          at,
+          at,
+          task.storage_scope ?? null,
+        );
+        if (!enqueued.ok) {
+          this.failProcess(refreshed, enqueued.error, at);
+        } else {
+          this.addEvent(
+            process.id,
+            context,
+            'task.retry_scheduled',
+            {
+              stepId: task.step_id,
+              failedAttempt: task.attempt,
+              nextAttempt: task.attempt + 1,
+              operationId: task.operation_id,
+              availableAt: at,
+              reconciled: true,
+            },
+            at,
+          );
+        }
+      }
+
+      this.addEvent(
+        process.id,
+        context,
+        'reconciliation.resolved',
+        {
+          itemId: row.item_id,
+          kind: row.kind,
+          resolution,
+          taskId: row.task_id,
+          stepId: task.step_id,
+          attempt: row.attempt,
+          operationId: row.operation_id,
+          reason: input.reason ?? null,
+          idempotencyKey: input.idempotencyKey ?? null,
+        },
+        at,
+      );
+
+      const finalRow = this.db
+        .prepare('SELECT * FROM reconciliation_items WHERE item_id = ?')
+        .get(row.item_id) as unknown as ReconciliationItemRow;
+      const finalProcess = this.getProcessRow(process.id)!;
+      return {
+        item: mapReconciliationItem(finalRow),
+        process: mapProcess(finalProcess),
+        idempotent: false,
+      };
+    });
+
+    if (contractViolation) {
+      const violation = contractViolation as { failures: unknown; message: string };
+      throw contractError('CONTRACT_VIOLATION', violation.message, {
+        failures: violation.failures,
+      });
+    }
+    return result;
+  }
+
   cancelProcess(
     processId: string,
     ctx: WorkflowContext,
@@ -2232,7 +2761,7 @@ export class WorkflowRuntime {
     return runInTransaction(this.db, () => {
       const process = this.assertOwned(this.getProcessRow(processId), ctx, 'process');
       if (process.state === 'CANCELLED') return mapProcess(process);
-      if (process.state !== 'RUNNING') {
+      if (process.state !== 'RUNNING' && process.state !== 'PENDING_RECONCILIATION') {
         throw conflict('PROCESS_ALREADY_FINALIZED', `process is ${process.state}`);
       }
       const queuedTasks = this.db
@@ -2316,6 +2845,9 @@ export class WorkflowRuntime {
         },
         at,
       );
+      if (leasedPending === 0) {
+        this.releaseProcessReservations(processId);
+      }
       return mapProcess(this.getProcessRow(processId)!);
     });
   }

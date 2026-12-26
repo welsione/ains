@@ -13,13 +13,24 @@ export interface ApiError extends Error {
 
 declare global {
   interface Window {
-    __AINS_CONFIG__?: { apiBaseUrl?: string };
+    __AINS_CONFIG__?: { apiBaseUrl?: string; authToken?: string };
   }
 }
 
 const headers = {
   'content-type': 'application/json',
 };
+
+export function configuredAuthToken(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const raw = window.__AINS_CONFIG__?.authToken;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+}
+
+export function configuredAuthHeaders(): Record<string, string> {
+  const token = configuredAuthToken();
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
 
 function configuredApiBaseUrl(): string {
   if (typeof window === 'undefined') return '';
@@ -67,14 +78,16 @@ async function parse<T>(response: Response): Promise<T> {
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(appUrl(path), { headers });
+  const response = await fetch(appUrl(path), {
+    headers: { ...headers, ...configuredAuthHeaders() },
+  });
   return parse<T>(response);
 }
 
 export async function apiPost<T>(path: string, payload: unknown): Promise<T> {
   const response = await fetch(appUrl(path), {
     method: 'POST',
-    headers,
+    headers: { ...headers, ...configuredAuthHeaders() },
     body: JSON.stringify(payload),
   });
   return parse<T>(response);
@@ -91,6 +104,7 @@ export async function apiRequest<T>(
   const method = options.method ?? 'GET';
   const requestHeaders: Record<string, string> = {
     ...headers,
+    ...configuredAuthHeaders(),
     ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
     ...(options.headers ?? {}),
   };

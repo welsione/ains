@@ -2,16 +2,74 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildRootApp as buildDemoApp } from '../../apps/server/src/app.js';
 import { modules as serverModules } from '../../.ains/generated/registry/server.js';
+import { executionContractDigest } from '../../foundation/runtime/contracts/digest.js';
+import { createAuthTokenService } from '../../foundation/runtime/server/auth.js';
 
+const auth = createAuthTokenService({ secret: 'management-test-secret' });
 const headers = {
   'content-type': 'application/json',
-  'x-tenant-id': 'ops-tenant',
-  'x-app-id': 'ops-app',
-  'x-user-id': 'ops-user',
+  ...auth.authHeaders({
+    sub: 'ops-user',
+    tenantId: 'ops-tenant',
+    appId: 'ops-app',
+    roles: ['user'],
+  }),
+};
+const workerHeaders = {
+  'content-type': 'application/json',
+  ...auth.authHeaders({
+    sub: 'ops-worker',
+    principalId: 'ops-worker',
+    tenantId: 'ops-tenant',
+    appId: 'ops-app',
+    roles: ['worker'],
+  }),
 };
 
+async function registerWorker(
+  demo: Awaited<ReturnType<typeof buildDemoApp>>,
+  refs: string[],
+  bootId: string,
+) {
+  const registered = await demo.app.inject({
+    method: 'POST',
+    url: '/api/v2/worker-sessions',
+    headers: workerHeaders,
+    payload: {
+      instanceId: 'ops-worker',
+      bootId,
+      releaseId: 'local-build',
+      maxConcurrency: 1,
+      bindings: refs.map((ref) => ({
+        ref,
+        digestFormat: 'execution-v2',
+        contractDigest: executionContractDigest(demo.capabilities.getByRef(ref)),
+      })),
+    },
+  });
+  assert.equal(registered.statusCode, 200, registered.body);
+  const session = registered.json().data as { sessionId: string; generation: number };
+  const beat = await demo.app.inject({
+    method: 'PUT',
+    url: `/api/v2/worker-sessions/${session.sessionId}/heartbeat`,
+    headers: workerHeaders,
+    payload: {
+      generation: session.generation,
+      seq: 1,
+      freeSlots: 1,
+      bindings: refs.map((ref) => ({ ref, readiness: 'READY' })),
+    },
+  });
+  assert.equal(beat.statusCode, 200, beat.body);
+}
+
 test('service nodes: grouped capabilities, worker heartbeat status and tenant isolation', async (t) => {
-  const demo = await buildDemoApp({ dbPath: ':memory:', serveStatic: false, modules: serverModules });
+  const demo = await buildDemoApp({
+    dbPath: ':memory:',
+    serveStatic: false,
+    modules: serverModules,
+    authSecret: 'management-test-secret',
+  });
   t.after(async () => {
     await demo.app.close();
   });
@@ -43,29 +101,19 @@ test('service nodes: grouped capabilities, worker heartbeat status and tenant is
   });
 
   // Partial heartbeat: only the crawler capability is polled.
-  const partialPoll = await app.inject({
-    method: 'POST',
-    url: '/api/tasks/poll',
-    headers,
-    payload: { workerId: 'ops-worker', taskTypes: ['crawler.fetch'] },
-  });
-  assert.equal(partialPoll.statusCode, 200);
+  await registerWorker(demo, ['crawler.fetch@1'], 'boot-partial');
   const partial = await app.inject({ method: 'GET', url: '/api/service-nodes', headers });
   assert.deepEqual(
     partial.json().data.items.map((node: { status: string }) => node.status),
     ['ONLINE', 'OFFLINE', 'OFFLINE'],
   );
 
-  // Full heartbeat: worker polls all capability types.
-  await app.inject({
-    method: 'POST',
-    url: '/api/tasks/poll',
-    headers,
-    payload: {
-      workerId: 'ops-worker',
-      taskTypes: ['crawler.fetch', 'agent.analyze', 'business.persist'],
-    },
-  });
+  // Full heartbeat: worker provides all capability types.
+  await registerWorker(
+    demo,
+    ['crawler.fetch@1', 'agent.analyze@1', 'business.persist@1'],
+    'boot-full',
+  );
   const online = await app.inject({ method: 'GET', url: '/api/service-nodes', headers });
   assert.equal(online.statusCode, 200);
   const onlineData = online.json().data;
@@ -90,27 +138,33 @@ test('service nodes: grouped capabilities, worker heartbeat status and tenant is
   const otherTenant = await app.inject({
     method: 'GET',
     url: '/api/service-nodes',
-    headers: { ...headers, 'x-tenant-id': 'other-tenant' },
+    headers: auth.authHeaders({
+      sub: 'ops-user',
+      tenantId: 'other-tenant',
+      appId: 'ops-app',
+      roles: ['user'],
+    }),
   });
   assert.equal(otherTenant.json().data.summary.online, 0);
 });
 
 test('workflow management: versions, involved services and instance status', async (t) => {
-  const demo = await buildDemoApp({ dbPath: ':memory:', serveStatic: false, modules: serverModules });
+  const demo = await buildDemoApp({
+    dbPath: ':memory:',
+    serveStatic: false,
+    modules: serverModules,
+    authSecret: 'management-test-secret',
+  });
   t.after(async () => {
     await demo.app.close();
   });
   const { app } = demo;
 
-  await app.inject({
-    method: 'POST',
-    url: '/api/tasks/poll',
-    headers,
-    payload: {
-      workerId: 'ops-worker',
-      taskTypes: ['crawler.fetch', 'agent.analyze', 'business.persist'],
-    },
-  });
+  await registerWorker(
+    demo,
+    ['crawler.fetch@1', 'agent.analyze@1', 'business.persist@1'],
+    'boot-1',
+  );
 
   const start = await app.inject({
     method: 'POST',

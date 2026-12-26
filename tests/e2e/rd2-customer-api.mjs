@@ -19,23 +19,29 @@ async function check(entries, run) {
     rootDir, modules: entries, dbPath: ':memory:', serveStatic: false, sweepIntervalMs: false,
   });
   try {
-    await run(root.app);
+    await run(root.app, root.auth);
   } finally {
     await root.close();
   }
 }
 
-await check(modules, async app => {
-  const create = fields => app.inject({ method: 'POST', url, payload: { ...values, ...fields } });
+await check(modules, async (app, auth) => {
+  const headers = auth.authHeaders({
+    sub: 'rd2-customer',
+    tenantId: 'demo-tenant',
+    appId: 'demo-app',
+    roles: ['user'],
+  });
+  const create = fields => app.inject({ method: 'POST', url, headers, payload: { ...values, ...fields } });
   assert.equal((await create({})).statusCode, 201);
   const accepted = await create({ city });
   assert.equal(accepted.statusCode, 201, accepted.body);
   assert.equal((await create({ city: city + '市' })).statusCode, 422);
-  const list = (await app.inject({ method: 'GET', url, query: { q: '杭' } })).json().data;
+  const list = (await app.inject({ method: 'GET', url, headers, query: { q: '杭' } })).json().data;
   assert.equal(list.total, 1);
   assert.deepEqual(list.items[0], accepted.json().data);
   assert.equal(list.items[0].values.city, city);
-  const contacts = await app.inject({ method: 'GET', url: '/api/records/contacts' });
+  const contacts = await app.inject({ method: 'GET', url: '/api/records/contacts', headers });
   assert.equal(contacts.json().data.total, 0);
 });
 
@@ -44,10 +50,16 @@ const reject = recordRoutes('customer-input.v1', async () => {
   await new Promise(resolve => setImmediate(resolve));
   throw badRequest('BLOCKED', '本次建档已拒绝');
 });
-await check(modules.map(m => m.id === 'customer' ? { ...m, entry: { registerServer: reject } } : m), async app => {
-  const response = await app.inject({ method: 'POST', url, payload: values });
+await check(modules.map(m => m.id === 'customer' ? { ...m, entry: { registerServer: reject } } : m), async (app, auth) => {
+  const headers = auth.authHeaders({
+    sub: 'rd2-customer',
+    tenantId: 'demo-tenant',
+    appId: 'demo-app',
+    roles: ['user'],
+  });
+  const response = await app.inject({ method: 'POST', url, headers, payload: values });
   assert.equal(response.statusCode, 400, response.body);
   assert.equal(response.json().code, 'BLOCKED');
-  assert.equal((await app.inject({ method: 'GET', url })).json().data.total, 0);
+  assert.equal((await app.inject({ method: 'GET', url, headers })).json().data.total, 0);
 });
 console.log('RD2_CUSTOMER_API_PASS');

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { builtinModules } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts'];
@@ -42,7 +43,7 @@ const ALLOWED_TARGETS = {
     'module-backend', 'module-contracts', 'generated-registry', 'generated-leaf', 'host-server',
   ],
   'host-worker': [
-    'runtime-core', 'runtime-contracts', 'runtime-worker', 'library',
+    'runtime-core', 'runtime-contracts', 'runtime-server', 'runtime-worker', 'library',
     'module-workers', 'module-contracts', 'generated-registry', 'generated-leaf', 'host-worker',
   ],
   'module-frontend': [
@@ -621,4 +622,18 @@ export function assertArchitecture(options = {}) {
     throw error;
   }
   return result;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const sourceRoots = process.argv.slice(2);
+  try {
+    const result = assertArchitecture({
+      rootDir: process.cwd(),
+      ...(sourceRoots.length > 0 ? { sourceRoots } : {}),
+    });
+    console.log(`Architecture check passed (${result.filesChecked} files)`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }

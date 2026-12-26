@@ -21,7 +21,12 @@ export type {
 
 export type WorkflowContext = TenantContext;
 
-export type ProcessState = 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+export type ProcessState =
+  | 'RUNNING'
+  | 'PENDING_RECONCILIATION'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'CANCELLED';
 export type TaskState = 'QUEUED' | 'LEASED' | 'SUCCEEDED' | 'FAILED' | 'TIMED_OUT' | 'CANCELLED';
 
 export interface RetryPolicy {

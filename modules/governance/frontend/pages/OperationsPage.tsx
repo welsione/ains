@@ -249,8 +249,8 @@ const OPS_CSS = `
 .operations-page { min-width: 0; overflow-wrap: anywhere; }
 .ops-toolbar { align-items: flex-end; gap: 16px; flex-wrap: wrap; }
 .ops-toolbar-actions { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-.ops-role { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-.ops-role select { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 8px; padding: 8px 10px; font: inherit; min-height: 38px; }
+.ops-auth { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
+.ops-auth input { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 8px; padding: 8px 10px; font: inherit; min-height: 38px; width: 220px; max-width: 100%; min-width: 0; box-sizing: border-box; }
 .ops-observation { color: var(--muted); font-size: 13px; margin: 10px 0; }
 .notice-box, .success-box { border-radius: 10px; padding: 12px 14px; margin: 10px 0; font-size: 14px; border: 1px solid var(--border); background: var(--panel); }
 .notice-box { border-color: #d9c98a; background: #fff9e6; }
@@ -291,7 +291,8 @@ const OPS_CSS = `
 @media (max-width: 640px) {
   .ops-toolbar, .ops-toolbar-actions { width: 100%; }
   .ops-toolbar-actions { justify-content: space-between; }
-  .ops-role select { max-width: 190px; }
+  .ops-auth { width: 100%; }
+  .ops-auth input { width: 100%; flex: 1 1 160px; }
   .ops-capability { align-items: flex-start; }
   .ops-service-head { flex-direction: column; }
 }
@@ -302,8 +303,20 @@ const OPS_CSS = `
  * consequences), technical identifiers inside collapsed details, and all
  * destructive actions behind an explicit preview with revision binding.
  */
+const OPERATOR_TOKEN_STORAGE_KEY = 'ains.operatorToken';
+
+function readStoredOperatorToken(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.sessionStorage.getItem(OPERATOR_TOKEN_STORAGE_KEY) ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
 export function OperationsPage() {
-  const [operatorId, setOperatorId] = useState('viewer');
+  const [operatorToken, setOperatorToken] = useState(readStoredOperatorToken);
+  const [tokenDraft, setTokenDraft] = useState('');
   const [services, setServices] = useState<ServicesData | null>(null);
   const [instances, setInstances] = useState<InstancesData | null>(null);
   const [capabilities, setCapabilities] = useState<CapabilityItem[]>([]);
@@ -321,7 +334,35 @@ export function OperationsPage() {
   const selectedRefRef = useRef(selectedRef);
   selectedRefRef.current = selectedRef;
 
-  const loadDetail = useCallback(async (ref: string, headers: Record<string, string>) => {
+  const authOverrideHeaders = useCallback((): Record<string, string> | undefined => {
+    return operatorToken ? { authorization: `Bearer ${operatorToken}` } : undefined;
+  }, [operatorToken]);
+
+  const applyOperatorToken = () => {
+    const trimmed = tokenDraft.trim();
+    if (!trimmed) return;
+    try {
+      window.sessionStorage.setItem(OPERATOR_TOKEN_STORAGE_KEY, trimmed);
+    } catch {}
+    setOperatorToken(trimmed);
+    setTokenDraft('');
+    setPreview(null);
+    setChangeError(null);
+    setResult(null);
+  };
+
+  const clearOperatorToken = () => {
+    try {
+      window.sessionStorage.removeItem(OPERATOR_TOKEN_STORAGE_KEY);
+    } catch {}
+    setOperatorToken('');
+    setTokenDraft('');
+    setPreview(null);
+    setChangeError(null);
+    setResult(null);
+  };
+
+  const loadDetail = useCallback(async (ref: string, headers?: Record<string, string>) => {
     if (!ref) {
       setDetail(null);
       return;
@@ -339,7 +380,7 @@ export function OperationsPage() {
 
   const loadAll = useCallback(
     async (explicitRef?: string) => {
-      const headers = { 'x-user-id': operatorId };
+      const headers = authOverrideHeaders();
       try {
         const ref = explicitRef ?? selectedRefRef.current;
         const [nextServices, nextInstances, nextCapabilities, nextAudit] = await Promise.all([
@@ -367,7 +408,7 @@ export function OperationsPage() {
         setRefreshError(errorText(error));
       }
     },
-    [operatorId, loadDetail],
+    [authOverrideHeaders, loadDetail],
   );
 
   useEffect(() => {
@@ -386,11 +427,11 @@ export function OperationsPage() {
     setPreview(null);
     setChangeError(null);
     setResult(null);
-    void loadDetail(ref, { 'x-user-id': operatorId });
+    void loadDetail(ref, authOverrideHeaders());
   };
 
   const openPreview = async (action: string, targetType: string, targetId: string) => {
-    if (busyRef.current || operatorId === 'viewer') return;
+    if (busyRef.current || !operatorToken) return;
     busyRef.current = true;
     setBusy(true);
     setChangeError(null);
@@ -398,7 +439,7 @@ export function OperationsPage() {
     try {
       const data = await apiRequest<Omit<PreviewData, 'requestId'>>('/api/v2/changes/preview', {
         method: 'POST',
-        headers: { 'x-user-id': operatorId },
+        headers: { authorization: `Bearer ${operatorToken}` },
         body: { action, targetType, targetId, reason: reason.trim() || undefined },
       });
       setPreview({ ...data, requestId: `ui-${data.previewId}` });
@@ -412,7 +453,7 @@ export function OperationsPage() {
 
   const confirmPreview = async () => {
     if (!preview) return;
-    if (busyRef.current || operatorId === 'viewer') return;
+    if (busyRef.current || !operatorToken) return;
     busyRef.current = true;
     setBusy(true);
     setChangeError(null);
@@ -426,7 +467,7 @@ export function OperationsPage() {
         targetId: string;
       }>('/api/v2/changes', {
         method: 'POST',
-        headers: { 'x-user-id': operatorId },
+        headers: { authorization: `Bearer ${operatorToken}` },
         body: {
           previewId: preview.previewId,
           requestId: preview.requestId,
@@ -462,7 +503,7 @@ export function OperationsPage() {
   const selectedCapability = capsById(capabilities, selectedRef);
   const selectedInstance =
     instances?.items.find((instance) => instance.instanceId === preview?.targetId) ?? null;
-  const readonly = operatorId === 'viewer';
+  const readonly = !operatorToken;
 
   return (
     <div className="extension-page operations-page" data-testid="operations-page">
@@ -473,22 +514,41 @@ export function OperationsPage() {
           <p className="muted">先看业务影响：哪些订单在等、为什么等、现在能做什么。</p>
         </div>
         <div className="toolbar-actions ops-toolbar-actions">
-          <label className="ops-role">
-            <span>操作身份</span>
-            <select
-              data-testid="ops-role"
-              value={operatorId}
-              onChange={(event) => {
-                setOperatorId(event.target.value);
-                setPreview(null);
-                setChangeError(null);
-                setResult(null);
-              }}
-            >
-              <option value="viewer">只读访客</option>
-              <option value="admin-demo">运维管理员（本地演示）</option>
-            </select>
-          </label>
+          <div className="ops-auth" data-testid="ops-auth">
+            {operatorToken ? (
+              <>
+                <span className="pill ok" data-testid="ops-auth-status">运维已认证</span>
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="ops-token-clear"
+                  onClick={clearOperatorToken}
+                >
+                  退出运维
+                </button>
+              </>
+            ) : (
+              <>
+                <input
+                  type="password"
+                  aria-label="运维签名令牌"
+                  data-testid="ops-token-input"
+                  placeholder="输入运维签名令牌（ains1.…）"
+                  value={tokenDraft}
+                  onChange={(event) => setTokenDraft(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="ops-token-apply"
+                  disabled={!tokenDraft.trim()}
+                  onClick={applyOperatorToken}
+                >
+                  启用运维权限
+                </button>
+              </>
+            )}
+          </div>
           <button type="button" className="btn" data-testid="ops-refresh" onClick={refresh}>
             刷新
           </button>
@@ -508,7 +568,7 @@ export function OperationsPage() {
       )}
       {readonly && (
         <div className="notice-box" data-testid="ops-readonly">
-          当前为只读身份，可以查看状态与影响；暂停、恢复、排空和生命周期操作已禁用。
+          当前为只读模式（仅持有 user 凭证），可以查看状态与影响；输入有效的运维签名令牌后可执行暂停、恢复、排空和生命周期操作。
         </div>
       )}
       {result && (

@@ -9,6 +9,7 @@ import { buildRootApp } from '../../apps/server/src/app.js';
 import { modules } from '../../.ains/generated/registry/server.js';
 import { executionContractDigest } from '../../foundation/runtime/contracts/digest.js';
 import { openDatabaseConnection } from '../../foundation/runtime/server/database.js';
+import { createAuthTokenService } from '../../foundation/runtime/server/auth.js';
 import {
   WorkflowRuntime,
   WorkerSessionService,
@@ -36,13 +37,19 @@ function identity(): LocalWorkerIdentityConfig {
   };
 }
 
+const auth = createAuthTokenService({ secret: 'a01-p0-test-secret' });
+
 function workerHeaders(): Record<string, string> {
   return {
     'content-type': 'application/json',
-    'x-tenant-id': scope.tenantId,
-    'x-app-id': scope.appId,
-    'x-worker-principal': 'a01-worker',
-    'x-worker-token': 'a01-token',
+    ...auth.authHeaders({
+      sub: 'a01-worker',
+      principalId: 'a01-worker',
+      tenantId: scope.tenantId,
+      appId: scope.appId,
+      roles: ['worker'],
+      storageScope: 'local',
+    }),
   };
 }
 
@@ -73,6 +80,7 @@ async function openRoot(
     modules,
     dbPath,
     serveStatic: false,
+    authSecret: 'a01-p0-test-secret',
     environment: options.environment,
     workerIdentity: identity(),
     now: clock,
@@ -139,9 +147,12 @@ test('A01-P0-1 旧 poll/report 不能绕过 v2 能力任务：两种声明都领
 
   const legacyHeaders = {
     'content-type': 'application/json',
-    'x-tenant-id': scope.tenantId,
-    'x-app-id': scope.appId,
-    'x-user-id': scope.userId,
+    ...auth.authHeaders({
+      sub: scope.userId,
+      tenantId: scope.tenantId,
+      appId: scope.appId,
+      roles: ['user'],
+    }),
   };
   for (const taskTypes of [['crawler.fetch@1'], ['scrape']]) {
     const polled = await root.app.inject({
@@ -150,8 +161,7 @@ test('A01-P0-1 旧 poll/report 不能绕过 v2 能力任务：两种声明都领
       headers: legacyHeaders,
       payload: { workerId: 'legacy-worker', taskTypes },
     });
-    assert.equal(polled.statusCode, 200, polled.body);
-    assert.equal(polled.json().data.task, null, `old poll must not claim capability task for ${taskTypes}`);
+    assert.equal(polled.statusCode, 404, polled.body);
     const row = root.db
       .prepare('SELECT state, worker_id FROM tasks WHERE id = ?')
       .get(task.id) as { state: string; worker_id: string | null };
@@ -182,8 +192,7 @@ test('A01-P0-1 旧 poll/report 不能绕过 v2 能力任务：两种声明都领
       output: { contentRef: 'object://demo-content/a01/bypass.html' },
     },
   });
-  assert.equal(report.statusCode, 409, report.body);
-  assert.equal(report.json().code, 'SESSION_BOUND_TASK');
+  assert.equal(report.statusCode, 404, report.body);
   const after = root.db
     .prepare('SELECT state FROM tasks WHERE id = ?')
     .get(task.id) as { state: string };
@@ -340,6 +349,7 @@ test('A01-P0-2 单物理库绑定单 environment：同库跨环境 RootApp/Runti
     modules,
     dbPath,
     serveStatic: false,
+    authSecret: 'a01-p0-test-secret',
     environment: ' PROD ',
     workerIdentity: identity(),
     now: () => new Date(T0),
@@ -364,6 +374,7 @@ test('A01-P0-2 单物理库绑定单 environment：同库跨环境 RootApp/Runti
     modules,
     dbPath,
     serveStatic: false,
+    authSecret: 'a01-p0-test-secret',
     environment: 'prod',
     workerIdentity: identity(),
     now: () => new Date(T0),

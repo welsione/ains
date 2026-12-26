@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +54,16 @@ function waitForOwnServer(child, expected) {
   });
 }
 
+function hasWorkerModules() {
+  try {
+    const manifestPath = path.join(root, '.ains/manifests/modules.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    return Array.isArray(manifest.modules) && manifest.modules.some((m) => Boolean(m.entries?.workers));
+  } catch {
+    return true;
+  }
+}
+
 const port = process.env.E2E_PORT ? Number(process.env.E2E_PORT) : await freePort();
 const tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ains-ui-e2e-'));
 const serverLog = path.join(tmpdir, 'server.log');
@@ -67,6 +78,7 @@ delete env.AINS_APP_ROOT;
 delete env.AINS_MODULE_MANIFEST;
 env.DEMO_DB = path.join(tmpdir, 'demo.sqlite');
 env.DEMO_DATA_DIR = path.join(tmpdir, 'data');
+env.AINS_AUTH_SECRET = randomBytes(32).toString('hex');
 env.PLATFORM_URL = `http://127.0.0.1:${port}`;
 env.DEMO_URL = `http://127.0.0.1:${port}`;
 env.UI_ARTIFACT_DIR = process.env.UI_ARTIFACT_DIR ?? path.join(root, 'artifacts');
@@ -80,7 +92,9 @@ try {
     console.error(fs.readFileSync(serverLog, 'utf8').slice(-2000));
     process.exitCode = 1;
   } else {
-    worker = startProcess(process.execPath, ['--import', 'tsx', 'apps/worker/src/main.ts'], env, workerLog);
+    if (hasWorkerModules()) {
+      worker = startProcess(process.execPath, ['--import', 'tsx', 'apps/worker/src/main.ts'], env, workerLog);
+    }
     env.AINS_UI_LOCAL_URL = env.PLATFORM_URL;
     const result = spawnSync(process.execPath, ['tests/e2e/ui-check.mjs'], {
       cwd: root,
@@ -90,8 +104,10 @@ try {
     if (result.status !== 0) {
       console.error('--- server log ---');
       console.error(fs.readFileSync(serverLog, 'utf8').slice(-2000));
-      console.error('--- worker log ---');
-      console.error(fs.readFileSync(workerLog, 'utf8').slice(-4000));
+      if (fs.existsSync(workerLog)) {
+        console.error('--- worker log ---');
+        console.error(fs.readFileSync(workerLog, 'utf8').slice(-4000));
+      }
       process.exitCode = result.status ?? 1;
     }
   }

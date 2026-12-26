@@ -62,11 +62,31 @@ stop_stale_demo
 
 export PORT="${port}"
 export PLATFORM_URL="http://127.0.0.1:${port}"
+export AINS_AUTH_SECRET="${AINS_AUTH_SECRET:-$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')}"
 
 echo "Starting AINS app demo on http://127.0.0.1:${port}"
 if node -e "process.exit(require('./.ains/manifests/modules.json').modules.some(m => m.entries.workers) ? 1 : 0)"; then
   exec node --import tsx apps/server/src/main.ts
 fi
+worker_token="${AINS_WORKER_TOKEN:-$(node -e '
+const { createHmac } = require("node:crypto");
+const secret = process.env.AINS_AUTH_SECRET;
+const nowSec = Math.floor(Date.now() / 1000);
+const claims = {
+  sub: process.env.WORKER_PRINCIPAL || "local-worker",
+  principalId: process.env.WORKER_PRINCIPAL || "local-worker",
+  tenantId: process.env.AINS_TENANT_ID || process.env.DEMO_TENANT_ID || "demo-tenant",
+  appId: process.env.AINS_APP_ID || process.env.DEMO_APP_ID || "demo-app",
+  roles: ["worker"],
+  releases: [process.env.AINS_RELEASE_ID || "local-build"],
+  iat: nowSec,
+  exp: nowSec + 24 * 60 * 60,
+};
+const payload = Buffer.from(JSON.stringify(claims), "utf8").toString("base64url");
+const input = "ains1." + payload;
+const sig = createHmac("sha256", secret).update(input).digest("base64url");
+console.log(input + "." + sig);
+')}"
 exec pnpm exec concurrently -k -n server,worker -c blue,green \
   "node --import tsx apps/server/src/main.ts" \
-  "node --import tsx apps/worker/src/main.ts"
+  "env -u AINS_AUTH_SECRET AINS_WORKER_TOKEN=${worker_token} node --import tsx apps/worker/src/main.ts"

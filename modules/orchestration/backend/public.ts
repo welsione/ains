@@ -4,6 +4,10 @@ export {
 export type {
   CapabilityRegistryLike,
   HeartbeatStoreLike,
+  ReconcileItemInput,
+  ReconcileItemResult,
+  ReconciliationItemView,
+  ReconciliationResolution,
   ReportResult,
   ResourceUsageView,
   RuntimeOptions,
@@ -89,7 +93,9 @@ export type {
   PolicyTargetType,
   PauseLayer,
 } from './policies.js';
-export { WorkerSessionService, defaultLocalWorkerIdentity } from './sessions.js';
+export { TaskQueueNotifier } from './notifier.js';
+export type { TaskWaitOutcome } from './notifier.js';
+export { WorkerSessionService } from './sessions.js';
 export type {
   AuthenticatedWorker,
   HeartbeatResponse,

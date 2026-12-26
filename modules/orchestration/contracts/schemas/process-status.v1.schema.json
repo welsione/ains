@@ -5,6 +5,7 @@
   "type": "string",
   "enum": [
     "RUNNING",
+    "PENDING_RECONCILIATION",
     "COMPLETED",
     "FAILED",
     "CANCELLED"

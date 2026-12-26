@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -19,6 +19,20 @@ const viewToken = randomBytes(32).toString('base64url');
 const adminToken = randomBytes(32).toString('base64url');
 const auditorToken = randomBytes(32).toString('base64url');
 const operatorToken = randomBytes(32).toString('base64url');
+const authSecret = randomBytes(32).toString('hex');
+function userAuthHeaders(sub, roles) {
+  const claims = {
+    sub,
+    tenantId: 'demo-tenant',
+    appId: 'demo-app',
+    roles,
+    iat: Math.floor(Date.now() / 1000),
+  };
+  const payload = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
+  const signingInput = `ains1.${payload}`;
+  const signature = createHmac('sha256', authSecret).update(signingInput).digest('base64url');
+  return { authorization: `Bearer ${signingInput}.${signature}` };
+}
 const identitiesFile = path.join(dir, 'identities.json');
 fs.writeFileSync(identitiesFile, JSON.stringify({
   identities: [
@@ -34,6 +48,7 @@ const child = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/main.
     HOME: process.env.HOME, PATH: process.env.PATH, PORT: '0', HOST: '127.0.0.1',
     AINS_CONSOLE_ENABLED: 'true', AINS_CONSOLE_MODE: 'management', AINS_CONSOLE_PORT: String(port),
     AINS_CONSOLE_TOKEN: viewToken, AINS_CONSOLE_IDENTITIES_FILE: identitiesFile,
+    AINS_AUTH_SECRET: authSecret,
     DEMO_TENANT_ID: 'demo-tenant', DEMO_APP_ID: 'demo-app',
     DEMO_DATA_DIR: dir, DEMO_DB: path.join(dir, 'demo.sqlite'), AINS_SERVE_STATIC: 'false',
   },
@@ -61,7 +76,7 @@ try {
   const processIds = [];
   for (const businessKey of ['ORD-CANCEL-E2E', 'ORD-RETIRE-2', 'ORD-RETIRE-3']) {
     const created = await fetch(business + '/api/processes', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: { 'content-type': 'application/json', ...userAuthHeaders('console-e2e', ['operator']) },
       body: JSON.stringify({ workflowId: 'scrape-analyze-persist', version: 2, businessKey,
         input: { orderId: businessKey, sourceUrl: 'https://example.invalid/' } }),
     });

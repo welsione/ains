@@ -3,9 +3,23 @@ import path from 'node:path';
 import ts from 'typescript';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { buildLocalKit, copyConsoleAssets } from './local-kit.mjs';
 
 const root = process.cwd();
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+
+function copyConsoleFrontendAssets(rootDir, targetDir) {
+  const basePrefix = fs.existsSync(path.join(rootDir, 'foundation/console/frontend/index.html'))
+    ? 'foundation/console/frontend'
+    : 'vendor/ains/foundation/console/frontend';
+  for (const name of ['index.html', 'console.css', 'console.js']) {
+    const relative = `${basePrefix}/${name}`;
+    const source = path.join(rootDir, relative);
+    if (!fs.existsSync(source)) throw new Error(`Missing console asset: ${relative}`);
+    const destination = path.join(targetDir, relative);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(source, destination);
+  }
+}
 
 function toPosix(value) {
   return value.split(path.sep).join('/');
@@ -83,10 +97,13 @@ function copyRuntimeResources(appDir) {
     fs.copyFileSync(source, destination);
   };
   copy('.ains/manifests/modules.json');
-  const foundationSchemas = path.join(root, 'foundation/runtime/contracts/schemas');
+  const foundationSchemaPrefix = fs.existsSync(path.join(root, 'foundation/runtime/contracts/schemas'))
+    ? 'foundation/runtime/contracts/schemas'
+    : 'vendor/ains/foundation/runtime/contracts/schemas';
+  const foundationSchemas = path.join(root, foundationSchemaPrefix);
   for (const name of fs.readdirSync(foundationSchemas).sort()) {
     if (name.endsWith('.schema.json')) {
-      copy(`foundation/runtime/contracts/schemas/${name}`);
+      copy(`${foundationSchemaPrefix}/${name}`);
     }
   }
   for (const module of manifest.modules) {
@@ -124,7 +141,7 @@ function pruneGeneratedFolder(appDir) {
         const full = path.join(destination, file);
         const rewritten = fs
           .readFileSync(full, 'utf8')
-          .replace(/\.\.\/\.\.\/\.\.\/(modules|examples)\//g, '../../$1/');
+          .replace(/\.\.\/\.\.\/\.\.\/(modules|examples|vendor)\//g, '../../$1/');
         fs.writeFileSync(full, rewritten, 'utf8');
       }
     }
@@ -223,7 +240,7 @@ function buildServer() {
   compileEntry('apps/server/src/main.ts', appDir);
   pruneGeneratedFolder(appDir);
   copyRuntimeResources(appDir);
-  copyConsoleAssets(root, appDir);
+  copyConsoleFrontendAssets(root, appDir);
   writePackage(targetDir, 'ains-server-artifact', {
     fastify: true,
     '@fastify/cors': true,
@@ -291,22 +308,29 @@ for (const folder of ['dist', 'dist/web', 'dist/server', 'dist/worker', 'dist/lo
     throw new Error('Refuse to build through a symbolic link: ' + folder);
   }
 }
+const hasLocalKitBuilder = fs.existsSync(path.join(scriptDir, 'local-kit.mjs'));
 const builders = {
   web: buildWeb,
   server: buildServer,
   worker: buildWorker,
-  'local-kit': () => {
-    const result = buildLocalKit(root);
-    return { target: 'local-kit', files: result.files };
-  },
+  ...(hasLocalKitBuilder
+    ? {
+        'local-kit': async () => {
+          const { buildLocalKit } = await import('./local-kit.mjs');
+          const result = buildLocalKit(root);
+          return { target: 'local-kit', files: result.files };
+        },
+      }
+    : {}),
 };
 if (requested === 'all') {
-  for (const name of ['web', 'server', 'worker', 'local-kit']) {
-    const summary = builders[name]();
+  const targets = hasLocalKitBuilder ? ['web', 'server', 'worker', 'local-kit'] : ['web', 'server', 'worker'];
+  for (const name of targets) {
+    const summary = await builders[name]();
     console.log(`Built dist/${summary.target} (${summary.files} files)`);
   }
 } else if (builders[requested]) {
-  const summary = builders[requested]();
+  const summary = await builders[requested]();
   console.log(`Built dist/${summary.target} (${summary.files} files)`);
 } else {
   console.error(`Unknown build target: ${requested}`);

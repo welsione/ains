@@ -7,11 +7,24 @@ import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fast
 import { ContractRegistry } from '../../foundation/runtime/contracts/index.js';
 import { badRequest } from '../../foundation/runtime/core/errors.js';
 import { openDatabaseConnection, type DatabaseConnection } from '../../foundation/runtime/server/database.js';
-import { installHttpErrorHandler } from '../../foundation/runtime/server/http.js';
+import {
+  createAuthTokenService,
+  installAuthContext,
+  installHttpErrorHandler,
+} from '../../foundation/runtime/server/http.js';
 import { recordRoutes } from '../../foundation/runtime/server/records.js';
 
 const CONTRACT = 'rd2-probe-input.v1';
-const jsonHeaders = { 'content-type': 'application/json' };
+const auth = createAuthTokenService({ secret: 'rd2-record-validation-test-secret' });
+const jsonHeaders = {
+  'content-type': 'application/json',
+  ...auth.authHeaders({
+    sub: 'probe-user',
+    tenantId: 'probe-tenant',
+    appId: 'probe-app',
+    roles: ['user'],
+  }),
+};
 type RowValues = Record<string, unknown>;
 type BeforeSave = (values: Readonly<RowValues>) => void | Promise<void>;
 interface RecordView { id: string; revision: number; values: RowValues }
@@ -57,6 +70,7 @@ async function startProbeApp(t: TestContext, initialRule?: BeforeSave): Promise<
   const contracts = new ContractRegistry([schemaDir]);
   const db = openDatabaseConnection(':memory:');
   const app = Fastify({ logger: false });
+  installAuthContext(app, auth);
   installHttpErrorHandler(app);
   let currentRule = initialRule;
   try {
@@ -336,9 +350,18 @@ test('删除不触发保存校验，直接删除当前版本记录', async (t) =
 
 test('租户、应用、模块隔离保持不变', async (t) => {
   const fx = await startProbeApp(t, () => undefined);
-  const tenantA = { ...jsonHeaders, 'x-tenant-id': 'tenant-a', 'x-app-id': 'app-a' };
-  const tenantB = { ...tenantA, 'x-tenant-id': 'tenant-b' };
-  const appB = { ...tenantA, 'x-app-id': 'app-b' };
+  const tenantA = {
+    'content-type': 'application/json',
+    ...auth.authHeaders({ sub: 'probe-user', tenantId: 'tenant-a', appId: 'app-a', roles: ['user'] }),
+  };
+  const tenantB = {
+    'content-type': 'application/json',
+    ...auth.authHeaders({ sub: 'probe-user', tenantId: 'tenant-b', appId: 'app-a', roles: ['user'] }),
+  };
+  const appB = {
+    'content-type': 'application/json',
+    ...auth.authHeaders({ sub: 'probe-user', tenantId: 'tenant-a', appId: 'app-b', roles: ['user'] }),
+  };
   const id = await createRecord(fx, { name: 'alpha' }, '/api/records/probe', tenantA);
 
   assert.equal((await listRecords(fx, '/api/records/probe', tenantB)).total, 0);

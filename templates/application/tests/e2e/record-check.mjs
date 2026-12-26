@@ -8,8 +8,6 @@ import { loadProjectConfig } from '../../vendor/ains/tools/project-config.mjs';
 import { validateModuleSelection } from '../../vendor/ains/tools/modules.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const ajv = new Ajv({ allErrors: true, strict: false });
-addFormats(ajv);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 function fail(message) {
@@ -44,6 +42,8 @@ function labelPattern(title) {
 }
 
 function loadStandardModels() {
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  addFormats(ajv);
   const config = loadProjectConfig(root);
   const selection = validateModuleSelection({
     rootDir: config.rootDir,
@@ -358,10 +358,27 @@ function pickSearchValue(model, values) {
   return { field, text };
 }
 
+const authTokensByOrigin = new Map();
+async function authTokenFor(apiBase) {
+  const origin = new URL(apiBase).origin;
+  if (authTokensByOrigin.has(origin)) return authTokensByOrigin.get(origin);
+  const response = await fetch(`${origin}/config.js`, { signal: AbortSignal.timeout(15000) });
+  const text = await response.text();
+  const match = /window\.__AINS_CONFIG__\s*=\s*(\{[\s\S]*?\});/.exec(text);
+  const token = match && JSON.parse(match[1]).authToken ? JSON.parse(match[1]).authToken : '';
+  authTokensByOrigin.set(origin, token);
+  return token;
+}
+
 async function apiRequest(apiBase, method, pathname, payload) {
+  const authToken = await authTokenFor(apiBase);
+  const headers = {
+    ...(authToken ? { authorization: `Bearer ${authToken}` } : {}),
+    ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
+  };
   const response = await fetch(apiBase + pathname, {
     method,
-    headers: payload === undefined ? {} : { 'content-type': 'application/json' },
+    headers,
     body: payload === undefined ? undefined : JSON.stringify(payload),
     signal: AbortSignal.timeout(15000),
   });
@@ -393,7 +410,46 @@ async function assertEmptyCollection(apiBase, model) {
   }
 }
 
+async function setSearchInput(searchInput, value) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt === 0) {
+      await searchInput.fill(value);
+    } else {
+      console.warn(
+        `[record-check] setSearchInput retry attempt=${attempt} expected=${JSON.stringify(value)} actual=${JSON.stringify(await searchInput.inputValue())}`,
+      );
+      await searchInput.evaluate((element, nextValue) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        if (setter) {
+          setter.call(element, nextValue);
+        } else {
+          element.value = nextValue;
+        }
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+      }, value);
+    }
+    if ((await searchInput.inputValue()) === value) return;
+  }
+  const finalValue = await searchInput.inputValue();
+  fail(`搜索框赋值失败：期望 ${JSON.stringify(value)}，实际 ${JSON.stringify(finalValue)}`);
+}
+
 async function runAndWaitGet(page, model, expectedQuery, action, label) {
+  const observed = [];
+  const onResponse = (response) => {
+    if (response.request().method() !== 'GET') return;
+    let url;
+    try {
+      url = new URL(response.url());
+    } catch {
+      return;
+    }
+    if (url.origin === model.origin && url.pathname === model.apiPath) {
+      observed.push(url.searchParams.get('q'));
+    }
+  };
+  page.on('response', onResponse);
   const responsePromise = page.waitForResponse((response) => {
     if (response.request().method() !== 'GET') return false;
     let url;
@@ -409,8 +465,10 @@ async function runAndWaitGet(page, model, expectedQuery, action, label) {
     [response] = await Promise.all([responsePromise, action()]);
   } catch (error) {
     fail(
-      `模块 ${model.moduleId} ${label} 未收到预期请求 GET ${model.apiPath}?q=${JSON.stringify(expectedQuery)}: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`,
+      `模块 ${model.moduleId} ${label} 未收到预期请求 GET ${model.apiPath}?q=${JSON.stringify(expectedQuery)}: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}（期间收到 GET q=${JSON.stringify(observed)}）`,
     );
+  } finally {
+    page.off('response', onResponse);
   }
   if (response.status() !== 200) {
     fail(`模块 ${model.moduleId} ${label} 返回 HTTP ${response.status()}（GET ${model.apiPath}）`);
@@ -934,7 +992,7 @@ export async function runRecordChecks({ page, baseUrl, artifactDir, localTestUrl
         model,
         noMatch,
         async () => {
-          await searchInput.fill(noMatch);
+          await setSearchInput(searchInput, noMatch);
           await reloadedPanel.getByRole('button', { name: '查询', exact: true }).click();
         },
         '查询无匹配记录',
@@ -949,7 +1007,7 @@ export async function runRecordChecks({ page, baseUrl, artifactDir, localTestUrl
         model,
         updateSearch.text,
         async () => {
-          await searchInput.fill(updateSearch.text);
+          await setSearchInput(searchInput, updateSearch.text);
           await reloadedPanel.getByRole('button', { name: '查询', exact: true }).click();
         },
         '查询本次记录',
@@ -1013,7 +1071,7 @@ export async function runRecordChecks({ page, baseUrl, artifactDir, localTestUrl
         model,
         '',
         async () => {
-          await searchInput.fill('');
+          await setSearchInput(searchInput, '');
           await reloadedPanel.getByRole('button', { name: '查询', exact: true }).click();
         },
         '清空搜索恢复空列表',

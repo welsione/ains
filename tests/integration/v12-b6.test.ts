@@ -8,7 +8,11 @@ import Fastify from 'fastify';
 import { ContractRegistry } from '../../foundation/runtime/contracts/schema-registry.ts';
 import { executionContractDigest } from '../../foundation/runtime/contracts/digest.ts';
 import { openDatabaseConnection } from '../../foundation/runtime/server/database.ts';
-import { installHttpErrorHandler } from '../../foundation/runtime/server/http.ts';
+import {
+  createAuthTokenService,
+  installAuthContext,
+  installHttpErrorHandler,
+} from '../../foundation/runtime/server/http.ts';
 import {
   CapabilityRegistry,
   buildServiceNodes,
@@ -65,27 +69,44 @@ function defaultIdentity(): LocalWorkerIdentityConfig {
   };
 }
 
+const auth = createAuthTokenService({ secret: 'v12-b6-test-secret' });
+const knownTokens: Record<string, { principal: string; storageScope: string }> = {
+  'token-a': { principal: 'worker-a', storageScope: 'shared-store' },
+  'token-b': { principal: 'worker-b', storageScope: 'isolated-store' },
+  'token-c': { principal: 'worker-c', storageScope: 'shared-store' },
+};
 function workerHeaders(
   principal = 'worker-a',
   token = 'token-a',
   tenantId = 't1',
   appId = 'a1',
 ): Record<string, string> {
+  const known = knownTokens[token];
+  if (!known || known.principal !== principal) {
+    return { 'content-type': 'application/json', authorization: `Bearer ${token}` };
+  }
   return {
     'content-type': 'application/json',
-    'x-tenant-id': tenantId,
-    'x-app-id': appId,
-    'x-worker-principal': principal,
-    'x-worker-token': token,
+    ...auth.authHeaders({
+      sub: principal,
+      principalId: principal,
+      tenantId,
+      appId,
+      roles: ['worker'],
+      storageScope: known.storageScope,
+    }),
   };
 }
 
 function adminHeaders(userId = 'admin-a', tenantId = 't1', appId = 'a1'): Record<string, string> {
   return {
     'content-type': 'application/json',
-    'x-tenant-id': tenantId,
-    'x-app-id': appId,
-    'x-user-id': userId,
+    ...auth.authHeaders({
+      sub: userId,
+      tenantId,
+      appId,
+      roles: ['operator'],
+    }),
   };
 }
 
@@ -240,6 +261,7 @@ function fixture(
       sessions,
     });
     const app = Fastify({ logger: false });
+    installAuthContext(app, auth);
     installHttpErrorHandler(app);
     registerGovernanceRoutes(app, {
       capabilities,

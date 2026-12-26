@@ -72,6 +72,7 @@ export function createSessionHandle(options: SessionHandleOptions): SessionHandl
       tenantId: context.tenantId,
       appId: context.appId,
       userId: principal.principalId,
+      roles: ['worker'],
     },
   };
   const bindings = refs.map((ref) => ({

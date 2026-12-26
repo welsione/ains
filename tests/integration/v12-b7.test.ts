@@ -5,21 +5,30 @@ import { fileURLToPath } from 'node:url';
 import { buildRootApp } from '../../apps/server/src/app.ts';
 import { modules as serverModules } from '../../.ains/generated/registry/server.ts';
 import { executionContractDigest } from '../../foundation/runtime/contracts/digest.ts';
+import { createAuthTokenService } from '../../foundation/runtime/server/auth.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const T0 = '2026-12-24T00:00:00.000Z';
+const auth = createAuthTokenService({ secret: 'v12-b7-test-secret' });
 const scopeHeaders = {
   'content-type': 'application/json',
-  'x-tenant-id': 'demo-tenant',
-  'x-app-id': 'demo-app',
-  'x-user-id': 'viewer',
+  ...auth.authHeaders({
+    sub: 'viewer',
+    tenantId: 'demo-tenant',
+    appId: 'demo-app',
+    roles: ['user'],
+  }),
 };
 const workerHeaders = {
-  ...scopeHeaders,
-  'x-user-id': 'local-worker',
-  'x-worker-principal': 'local-worker',
-  'x-worker-token': 'local-worker-token',
+  'content-type': 'application/json',
+  ...auth.authHeaders({
+    sub: 'local-worker',
+    principalId: 'local-worker',
+    tenantId: 'demo-tenant',
+    appId: 'demo-app',
+    roles: ['worker'],
+  }),
 };
 
 async function setup(t: test.TestContext) {
@@ -29,6 +38,7 @@ async function setup(t: test.TestContext) {
     dbPath: ':memory:',
     serveStatic: false,
     modules: serverModules,
+    authSecret: 'v12-b7-test-secret',
     now: () => clock,
   });
   t.after(async () => {
@@ -68,7 +78,15 @@ async function setup(t: test.TestContext) {
   assert.equal(heartbeat.statusCode, 200, heartbeat.body);
 
   async function adminHeaders(actor = 'admin-a', tenant = 'demo-tenant', app = 'demo-app') {
-    return { ...scopeHeaders, 'x-user-id': actor, 'x-tenant-id': tenant, 'x-app-id': app };
+    return {
+      'content-type': 'application/json',
+      ...auth.authHeaders({
+        sub: actor,
+        tenantId: tenant,
+        appId: app,
+        roles: actor === 'viewer' ? ['user'] : ['operator'],
+      }),
+    };
   }
   async function preview(
     action: string,
@@ -409,7 +427,15 @@ test('A20 从能力目录到使用方、阻塞订单、操作审计与恢复，�
   const otherImpact = await h.demo.app.inject({
     method: 'GET',
     url: `/api/v2/capabilities/${encodeURIComponent('agent.analyze@1')}/impact`,
-    headers: { ...scopeHeaders, 'x-tenant-id': 'other-tenant', 'x-app-id': 'other-app' },
+    headers: {
+      ...scopeHeaders,
+      ...auth.authHeaders({
+        sub: 'viewer',
+        tenantId: 'other-tenant',
+        appId: 'other-app',
+        roles: ['user'],
+      }),
+    },
   });
   assert.equal(otherImpact.statusCode, 200, otherImpact.body);
   assert.deepEqual(otherImpact.json().data.futureSteps, []);

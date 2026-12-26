@@ -8,7 +8,7 @@ import type {
   FrontendContribution,
   PageContribution,
 } from '../../../foundation/runtime/web/contributions.js';
-import { registerAmisRenderers } from '../../../foundation/runtime/web/amis.js';
+import { queueAmisRenderers } from '../../../foundation/runtime/web/amis-registry.js';
 import { modules as webModules } from '../../../.ains/generated/registry/web.js';
 
 interface TabContribution {
@@ -31,7 +31,7 @@ function contributions(): TabContribution[] {
     const entry = module.entry as { contribution?: FrontendContribution };
     const contribution = entry.contribution;
     if (!contribution) continue;
-    registerAmisRenderers(contribution.amisRenderers);
+    queueAmisRenderers(contribution.amisRenderers);
     for (const [index, page] of (contribution.pages ?? []).entries()) {
       tabs.push({
         key: `page:${module.id}:${page.id}`,

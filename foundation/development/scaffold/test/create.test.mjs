@@ -71,6 +71,8 @@ test('creates a runnable project from template with custom identity', (t) => {
     'vendor/ains/modules/governance/backend/public.js',
     'vendor/ains/foundation/runtime/contracts/schemas/task-report.schema.json',
     'scripts/demo.sh',
+    'AGENTS.md',
+    '.agents/skills/ains-dev/SKILL.md',
     '.github/workflows/ci.yml',
     '.env.example',
     'pnpm-lock.yaml',

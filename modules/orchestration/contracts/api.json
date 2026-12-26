@@ -26,18 +26,6 @@
     },
     {
       "method": "POST",
-      "path": "/api/tasks/poll"
-    },
-    {
-      "method": "POST",
-      "path": "/api/tasks/:taskId/report"
-    },
-    {
-      "method": "GET",
-      "path": "/api/debug/queue"
-    },
-    {
-      "method": "POST",
       "path": "/api/v2/worker-sessions"
     },
     {
@@ -67,6 +55,10 @@
     {
       "method": "GET",
       "path": "/api/v2/reconciliation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/reconciliation/:itemId/resolve"
     },
     {
       "method": "GET",

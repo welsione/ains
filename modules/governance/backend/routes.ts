@@ -15,6 +15,11 @@ export interface GovernanceRouteDependencies {
   now?: () => Date;
   services?: ServiceCatalog;
   onlineRefs?: (context: ReturnType<typeof contextFromRequest>) => string[];
+  onlineWorkers?: (context: ReturnType<typeof contextFromRequest>) => Array<{
+    workerId: string;
+    lastSeenAt: string;
+    refs: string[];
+  }>;
 }
 
 export type GovernanceRoutesRegistrar = (
@@ -37,6 +42,7 @@ export function registerGovernanceRoutes(
         now: dependencies.now?.(),
         services: dependencies.services,
         extraOnlineRefs: dependencies.onlineRefs?.(context),
+        extraOnlineWorkers: dependencies.onlineWorkers?.(context),
       }),
     );
   });

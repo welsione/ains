@@ -11,6 +11,12 @@ import {
   ok,
 } from '../../../foundation/runtime/server/http.js';
 import {
+  createAuthTokenService,
+  installAuthContext,
+  resolveAuthSecret,
+  type AuthTokenService,
+} from '../../../foundation/runtime/server/auth.js';
+import {
   openDatabaseConnection,
   type DatabaseConnection,
 } from '../../../foundation/runtime/server/database.js';
@@ -38,6 +44,7 @@ import type {
   RegisterOrchestrationRoutes,
   ReleaseManifest,
   RuntimePolicies as PlatformRuntimePolicies,
+  TaskQueueNotifier,
   WorkerSessionService,
   WorkflowRegistry,
   WorkflowRuntime,
@@ -64,6 +71,10 @@ export interface RootAppOptions {
   sweepIntervalMs?: number | false;
   releases?: ReleaseManifest[];
   workerIdentity?: LocalWorkerIdentityConfig;
+  authSecret?: string;
+  corsOrigins?: string[] | false;
+  webAuthToken?: string;
+  apiBaseUrl?: string;
   modules: readonly RegistryModuleEntry[];
 }
 
@@ -74,6 +85,7 @@ export interface RootApp {
   contracts: ContractRegistry;
   capabilities: GovernanceCapabilityRegistry;
   registry: WorkflowRegistry;
+  notifier: TaskQueueNotifier;
   runtime: WorkflowRuntime;
   heartbeatStore: HeartbeatStore;
   taskStats: TaskStatsProvider;
@@ -82,6 +94,7 @@ export interface RootApp {
   policies: PlatformRuntimePolicies;
   management: PlatformPolicyManagementService;
   environment: string;
+  auth: AuthTokenService;
   close(): Promise<void>;
 }
 
@@ -94,6 +107,21 @@ function moduleEntry(modules: readonly RegistryModuleEntry[], id: string): Recor
 function normalizeEnvironmentName(value: string | undefined): string {
   const normalized = (value ?? 'local').trim().toLowerCase();
   return normalized || 'local';
+}
+
+function resolveCorsOrigins(configured: string[] | false | undefined): string[] | false {
+  if (configured === false) return false;
+  if (Array.isArray(configured)) {
+    const origins = configured.map((origin) => origin.trim()).filter(Boolean);
+    return origins.length > 0 ? origins : false;
+  }
+  const raw = process.env.AINS_CORS_ORIGINS;
+  if (!raw) return false;
+  const origins = raw
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  return origins.length > 0 ? origins : false;
 }
 
 function normalizeSweepIntervalMs(value: number | false | undefined): number {
@@ -146,6 +174,11 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     now?: Date;
     services?: ServiceCatalog;
     extraOnlineRefs?: string[];
+    extraOnlineWorkers?: Array<{
+      workerId: string;
+      lastSeenAt: string;
+      refs: string[];
+    }>;
   }) => {
     items: Array<
       Pick<ServiceNodeView, 'serviceId' | 'title' | 'status'> & {
@@ -172,6 +205,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     definitions: never[],
     capabilities: GovernanceCapabilityRegistry,
   ) => WorkflowRegistry;
+  const TaskQueueNotifierCtor = orchestrationEntry.TaskQueueNotifier as new () => TaskQueueNotifier;
   const WorkflowRuntimeCtor = orchestrationEntry.WorkflowRuntime as new (options: {
     db: DatabaseConnection;
     registry: WorkflowRegistry;
@@ -183,6 +217,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     queueWaitMs?: number;
     environment?: string;
     policies?: PlatformRuntimePolicies;
+    notifier?: TaskQueueNotifier;
     now?: () => Date;
   }) => WorkflowRuntime;
   const createTaskStatsProvider = orchestrationEntry.createTaskStatsProvider as (db: DatabaseConnection) => TaskStatsProvider;
@@ -197,6 +232,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     releases?: ReleaseManifest[];
     policies?: PlatformRuntimePolicies;
     runtime?: WorkflowRuntime;
+    notifier?: TaskQueueNotifier;
   }) => WorkerSessionService;
   const RuntimePoliciesCtor = orchestrationEntry.RuntimePolicies as new (options: {
     db: DatabaseConnection;
@@ -216,9 +252,6 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     capabilities: unknown[],
     options?: { releaseId?: string; build?: string },
   ) => ReleaseManifest;
-  const defaultLocalWorkerIdentity = orchestrationEntry.defaultLocalWorkerIdentity as (
-    env?: NodeJS.ProcessEnv,
-  ) => LocalWorkerIdentityConfig;
   const workflowContextForResponse = orchestrationEntry.workflowContextForResponse as (definition: { id: string; version: number }) => unknown;
 
   const environment = normalizeEnvironmentName(options.environment ?? process.env.AINS_ENVIRONMENT);
@@ -249,6 +282,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     environment,
     now: options.now,
   });
+  const notifier = new TaskQueueNotifierCtor();
   const runtime = new WorkflowRuntimeCtor({
     db,
     registry,
@@ -260,22 +294,21 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     queueWaitMs: options.queueWaitMs,
     environment,
     policies,
+    notifier,
     now: options.now,
   });
   const serviceCatalog = loadServiceDescriptions(assets.serviceDirs);
   const releases = options.releases ?? [buildLocalReleaseManifest(capabilities.list())];
-  const workerIdentity =
-    options.workerIdentity ?? defaultLocalWorkerIdentity(process.env);
   const sessions = new WorkerSessionServiceCtor({
     db,
     contracts,
     capabilities,
     environment,
     now: options.now,
-    identity: workerIdentity,
     releases,
     policies,
     runtime,
+    notifier,
   });
   const management = new PolicyManagementServiceCtor({
     db,
@@ -287,21 +320,29 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     sessions,
   });
 
+  const auth = createAuthTokenService({
+    secret: resolveAuthSecret(options.authSecret),
+    now: options.now,
+  });
   const app = Fastify({ logger: options.logger ?? false });
+  installAuthContext(app, auth);
   await app.register(cors, {
-    origin: true,
-    allowedHeaders: [
-      'content-type',
-      'x-tenant-id',
-      'x-app-id',
-      'x-user-id',
-      'x-worker-principal',
-      'x-worker-token',
-      'authorization',
-    ],
+    origin: resolveCorsOrigins(options.corsOrigins),
+    allowedHeaders: ['content-type', 'authorization'],
     methods: ['GET', 'POST', 'PUT', 'OPTIONS'],
   });
   installHttpErrorHandler(app);
+
+  const webConfig = {
+    apiBaseUrl: options.apiBaseUrl ?? process.env.AINS_API_BASE_URL ?? '',
+    ...(options.webAuthToken ? { authToken: options.webAuthToken } : {}),
+  };
+  app.get('/config.js', async (_request, reply) => {
+    reply
+      .type('application/javascript; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .send(`window.__AINS_CONFIG__ = ${JSON.stringify(webConfig)};\n`);
+  });
 
   app.get('/api/health', async () => ({
     ok: true,
@@ -341,6 +382,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     now: options.now,
     services: serviceCatalog,
     onlineRefs: (context) => sessions.onlineRefs(context),
+    onlineWorkers: (context) => sessions.onlineWorkers(context),
   });
 
   registerOrchestrationRoutes(app, {
@@ -360,6 +402,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
         now: options.now?.(),
         services: serviceCatalog,
         extraOnlineRefs: sessions.onlineRefs(context),
+        extraOnlineWorkers: sessions.onlineWorkers(context),
       });
       return {
         items: view.items.map((node) => ({
@@ -420,11 +463,19 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
           `[AINS] background timeout sweep failed (${sanitizedSweepFailureCode(error)})`,
         );
       }
+      try {
+        sessions.cleanupExpired();
+      } catch (error) {
+        console.warn(
+          `[AINS] background expired cleanup failed (${sanitizedSweepFailureCode(error)})`,
+        );
+      }
     }, sweepIntervalMs);
     janitorTimer.unref?.();
   }
 
   app.addHook('onClose', async () => {
+    notifier.close();
     stopJanitor();
     appClosed = true;
     db.close();
@@ -432,6 +483,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
 
   let closePromise: Promise<void> | undefined;
   const close = (): Promise<void> => {
+    notifier.close();
     stopJanitor();
     if (!appClosed) {
       closePromise ??= app.close().finally(() => {
@@ -449,6 +501,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     contracts,
     capabilities,
     registry,
+    notifier,
     runtime,
     heartbeatStore,
     taskStats,
@@ -457,6 +510,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     policies,
     management,
     environment,
+    auth,
     close,
   };
 }

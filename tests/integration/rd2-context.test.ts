@@ -183,6 +183,9 @@ test('RD2/C 新建模块的上下文、字段与唯一标题：只读定位、�
   assert.equal(record.extensions.frontend.path, 'modules/customer/frontend/public.ts');
   assert.match(record.extensions.frontend.note, /contribution/);
   assert.deepEqual(record.tests, ['modules/customer/tests/records.test.ts']);
+  assert.ok(Array.isArray(record.platformGuarantees) && record.platformGuarantees.length > 0);
+  assert.equal(record.testHelper.symbol, 'assertRecordInvariants');
+  assert.match(record.testHelper.importFrom, /foundation\/runtime\/server\/index\.js$/);
   assert.ok(record.immutable.includes('.ains/generated'));
   assert.ok(record.immutable.includes('.ains/manifests'));
   assert.match(record.restart, /重启 API/);
@@ -338,6 +341,8 @@ test('RD2/C 非标准模块与自定义页面：不套用标准页标题规则�
   assert.equal(notes.data.verify, 'pnpm verify:module notes');
   assert.equal(Object.hasOwn(notes.data, 'standardRecord'), false);
   assert.equal(Object.hasOwn(notes.data, 'titleConflicts'), false);
+  assert.equal(Object.hasOwn(notes.data, 'platformGuarantees'), false);
+  assert.equal(Object.hasOwn(notes.data, 'testHelper'), false);
   assert.ok(notes.data.resources.some((item: { kind: string; file: string }) => item.kind === 'page' && item.file === 'modules/notes/frontend/pages/notes.page.v1.json'));
   assert.ok(notes.data.resources.some((item: { kind: string; key: string }) => item.kind === 'route' && item.key === 'GET /api/notes'));
   assert.doesNotMatch(notes.output, /\/api\/records\/notes/);

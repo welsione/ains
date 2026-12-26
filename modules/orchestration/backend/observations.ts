@@ -141,7 +141,9 @@ function buildHistory(
     steps.push({
       id, title, next, capabilityRef, taskType, serviceId,
       executed: succeeded.has(id),
-      current: process.state === 'RUNNING' && process.currentStep === id,
+      current:
+        (process.state === 'RUNNING' || process.state === 'PENDING_RECONCILIATION') &&
+        process.currentStep === id,
       attempted: attempted.has(id),
     });
   }

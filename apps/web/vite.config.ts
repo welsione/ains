@@ -15,7 +15,11 @@ export default defineConfig(({ command }) => ({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8787',
+        target: 'http://127.0.0.1:' + (process.env.PORT ?? '8787'),
+        changeOrigin: true,
+      },
+      '/config.js': {
+        target: 'http://127.0.0.1:' + (process.env.PORT ?? '8787'),
         changeOrigin: true,
       },
     },

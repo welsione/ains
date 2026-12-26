@@ -9,7 +9,11 @@ import Fastify from 'fastify';
 import { ContractRegistry } from '../../foundation/runtime/contracts/schema-registry.ts';
 import { executionContractDigest } from '../../foundation/runtime/contracts/digest.ts';
 import { openDatabaseConnection } from '../../foundation/runtime/server/database.ts';
-import { installHttpErrorHandler } from '../../foundation/runtime/server/http.ts';
+import {
+  createAuthTokenService,
+  installAuthContext,
+  installHttpErrorHandler,
+} from '../../foundation/runtime/server/http.ts';
 import {
   CapabilityRegistry,
   buildServiceNodes,
@@ -76,18 +80,32 @@ function identity(): LocalWorkerIdentityConfig {
   };
 }
 
+const auth = createAuthTokenService({ secret: 'v12-b5-test-secret' });
+const knownTokens: Record<string, { principal: string; storageScope: string }> = {
+  'token-a': { principal: 'worker-a', storageScope: 'shared-store' },
+  'token-b': { principal: 'worker-b', storageScope: 'isolated-store' },
+  'token-c': { principal: 'worker-c', storageScope: 'shared-store' },
+};
 function workerHeaders(
   principal = 'worker-a',
   token = 'token-a',
   tenantId = 't1',
   appId = 'a1',
 ): Record<string, string> {
+  const known = knownTokens[token];
+  if (!known || known.principal !== principal) {
+    return { 'content-type': 'application/json', authorization: `Bearer ${token}` };
+  }
   return {
     'content-type': 'application/json',
-    'x-tenant-id': tenantId,
-    'x-app-id': appId,
-    'x-worker-principal': principal,
-    'x-worker-token': token,
+    ...auth.authHeaders({
+      sub: principal,
+      principalId: principal,
+      tenantId,
+      appId,
+      roles: ['worker'],
+      storageScope: known.storageScope,
+    }),
   };
 }
 
@@ -208,6 +226,7 @@ function fixture(
     releases,
   });
   const app = Fastify({ logger: false });
+  installAuthContext(app, auth);
   installHttpErrorHandler(app);
   registerGovernanceRoutes(app, {
     capabilities,
@@ -1195,15 +1214,15 @@ test('A16 外部写入超时进入核对项，不盲重试、不按零结算', a
   };
   assert.equal(row.state, 'TIMED_OUT');
   assert.equal(row.attempt, 1);
-  assert.equal(row.reserved_tokens, 120, 'unknown usage must not be settled to zero');
+  assert.equal(row.reserved_tokens, 0, 'reservation is released when entering reconciliation');
   assert.equal(JSON.parse(row.error_json).code, 'OUTCOME_UNKNOWN');
   assert.equal(row.output_json, null);
-  const failed = h.runtime.getProcessRecord(process.id, scope);
-  assert.equal(failed.state, 'FAILED');
-  assert.equal(failed.error?.code, 'OUTCOME_UNKNOWN');
+  const pending = h.runtime.getProcessRecord(process.id, scope);
+  assert.equal(pending.state, 'PENDING_RECONCILIATION');
+  assert.equal(pending.error?.code, 'OUTCOME_UNKNOWN');
   const usage = h.runtime.getResourceUsage(scope)[0];
-  assert.equal(usage.reserved, 120, 'pending reservation remains visible');
-  assert.equal(usage.used, 0);
+  assert.equal(usage.reserved, 0, 'quota reservation is released to avoid leak');
+  assert.equal(usage.used, 0, 'unknown usage must not be settled to zero');
   assert.equal(
     (h.db.prepare('SELECT COUNT(*) AS count FROM tasks WHERE process_id = ?').get(process.id) as { count: number }).count,
     2,
@@ -1251,7 +1270,7 @@ test('A16 外部写入超时进入核对项，不盲重试、不按零结算', a
   });
   assert.equal(late.statusCode, 409);
   assert.equal(late.json().code, 'STALE_LEASE');
-  assert.equal(h.runtime.getResourceUsage(scope)[0].reserved, 120);
+  assert.equal(h.runtime.getResourceUsage(scope)[0].reserved, 0);
   assert.equal((await h.reconciliation()).items.length, 2);
   const info = await h.diagnosis(analyzeTask.id);
   assert.equal(info.taskState, 'TIMED_OUT');

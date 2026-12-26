@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { badRequest, HttpError, notFound } from '../../../foundation/runtime/core/errors.js';
+import { HttpError, notFound } from '../../../foundation/runtime/core/errors.js';
 import { contextFromRequest, ok } from '../../../foundation/runtime/server/http.js';
+import type { AuthenticatedContext } from '../../../foundation/runtime/server/auth.js';
 import type { DatabaseConnection } from '../../../foundation/runtime/server/database.js';
 import type { ContractRegistry } from '../../../foundation/runtime/contracts/schema-registry.js';
 import type { TenantContext } from '../../../foundation/runtime/core/context.js';
@@ -9,10 +10,9 @@ import {
   isCapabilityStep,
   type CapabilityDefinition,
   type ProcessRecord,
-  type TaskReport,
   type WorkflowDefinition,
 } from './types.js';
-import type { WorkflowRuntime } from './workflow-runtime.js';
+import type { ReconcileItemInput, WorkflowRuntime } from './workflow-runtime.js';
 import type { WorkflowRegistry } from './workflow-registry.js';
 import type { WorkerSessionService } from './sessions.js';
 import type { PolicyManagementService } from './management.js';
@@ -34,25 +34,11 @@ export interface OrchestrationRouteDependencies {
   management?: PolicyManagementService;
 }
 
-function headerValue(request: FastifyRequest, name: string): string | undefined {
-  const raw = request.headers[name];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
 function authenticateWorker(
   sessions: WorkerSessionService,
   request: FastifyRequest,
 ) {
-  return sessions.authenticate({
-    principalId: headerValue(request, 'x-worker-principal'),
-    token: headerValue(request, 'x-worker-token'),
-    context: {
-      tenantId: headerValue(request, 'x-tenant-id') ?? '',
-      appId: headerValue(request, 'x-app-id') ?? '',
-      userId: headerValue(request, 'x-user-id') ?? 'worker',
-    },
-  });
+  return sessions.authenticate(contextFromRequest(request));
 }
 
 function sourceHost(sourceUrl: unknown): string {
@@ -100,19 +86,10 @@ function processSummary(process: ProcessRecord) {
 }
 
 
-function requireOperator(context: TenantContext): void {
-  const userId = context.userId ?? '';
-  const allowList = (process.env.AINS_OPERATORS ?? '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-  if (userId.startsWith('admin') || allowList.includes(userId)) return;
-  throw new HttpError(
-    403,
-    'OPERATOR_FORBIDDEN',
-    'This identity is read-only and cannot preview or apply management changes',
-    { actor: userId || null },
-  );
+function requireOperator(context: AuthenticatedContext): void {
+  if (!context.roles?.includes('operator')) {
+    throw new HttpError(403, 'OPERATOR_FORBIDDEN', 'Operator role required');
+  }
 }
 
 function requestBody(request: FastifyRequest): Record<string, unknown> {
@@ -246,41 +223,17 @@ export function registerOrchestrationRoutes(
     return ok(processSummary(process));
   });
 
-  app.post('/api/tasks/poll', async (request) => {
+  app.post('/api/v2/reconciliation/:itemId/resolve', async (request) => {
     const context = contextFromRequest(request);
-    const body = requestBody(request);
-    const workerId = body.workerId;
-    if (typeof workerId !== 'string' || !workerId.trim()) {
-      throw badRequest('WORKER_ID_REQUIRED', 'workerId is required');
-    }
-    const task = runtime.pollTask({
-      workerId,
-      taskTypes: body.taskTypes as string[],
-      context,
-    });
-    return ok({ task });
-  });
-
-  app.post('/api/tasks/:taskId/report', async (request) => {
-    const context = contextFromRequest(request);
-    const { taskId } = request.params as { taskId: string };
-    const report = requestBody(request) as unknown as TaskReport;
-    const result = runtime.reportTask(taskId, report, context);
-    return ok({
-      duplicate: result.duplicate,
-      task: {
-        taskId: result.task.id,
-        attempt: result.task.attempt,
-        state: result.task.state,
-        capabilityKey: result.task.capabilityKey,
-        operationId: result.task.operationId,
-        output: result.task.output,
-        error: result.task.error,
-        execution: result.task.execution,
-        usage: result.task.usage,
-      },
-      process: processSummary(result.process),
-    });
+    requireOperator(context);
+    const { itemId } = request.params as { itemId: string };
+    return ok(
+      runtime.reconcileItem(
+        context,
+        itemId,
+        requestBody(request) as unknown as ReconcileItemInput,
+      ),
+    );
   });
 
   if (sessions) {
@@ -304,7 +257,18 @@ export function registerOrchestrationRoutes(
     app.post('/api/v2/worker-sessions/:id/poll', async (request) => {
       const worker = authenticateWorker(sessions, request);
       const { id } = request.params as { id: string };
-      return ok(sessions.poll(worker, id, requestBody(request)));
+      const controller = new AbortController();
+      const onClose = () => {
+        if (!request.raw.complete) controller.abort();
+      };
+      request.raw.on('close', onClose);
+      try {
+        return ok(
+          await sessions.pollWait(worker, id, requestBody(request), controller.signal),
+        );
+      } finally {
+        request.raw.off('close', onClose);
+      }
     });
 
     app.post('/api/v2/tasks/:taskId/report', async (request) => {
@@ -410,7 +374,8 @@ export function registerOrchestrationRoutes(
       const rows = db
         .prepare(
           `SELECT item_id, process_id, task_id, attempt, operation_id, capability_key,
-                  capability_version, kind, reason, evidence_json, status, created_at, updated_at
+                  capability_version, kind, reason, evidence_json, status,
+                  resolution_json, resolved_at, resolved_by, created_at, updated_at
            FROM reconciliation_items
            WHERE environment = ? AND tenant_id = ? AND app_id = ?
            ORDER BY id DESC LIMIT 200`,
@@ -431,25 +396,40 @@ export function registerOrchestrationRoutes(
         reason: string;
         evidence_json: string | null;
         status: string;
+        resolution_json: string | null;
+        resolved_at: string | null;
+        resolved_by: string | null;
         created_at: string;
         updated_at: string;
       }>;
       return ok({
-        items: rows.map((row) => ({
-          itemId: row.item_id,
-          processId: row.process_id,
-          taskId: row.task_id,
-          attempt: row.attempt,
-          operationId: row.operation_id,
-          capabilityKey: row.capability_key,
-          capabilityVersion: row.capability_version,
-          kind: row.kind,
-          reason: row.reason,
-          evidence: row.evidence_json ? JSON.parse(row.evidence_json) : null,
-          status: row.status,
-          createdAt: row.created_at,
-          updatedAt: row.updated_at,
-        })),
+        items: rows.map((row) => {
+          const resolution = row.resolution_json
+            ? (JSON.parse(row.resolution_json) as Record<string, unknown>)
+            : null;
+          return {
+            itemId: row.item_id,
+            processId: row.process_id,
+            taskId: row.task_id,
+            attempt: row.attempt,
+            operationId: row.operation_id,
+            capabilityKey: row.capability_key,
+            capabilityVersion: row.capability_version,
+            kind: row.kind,
+            reason: row.reason,
+            evidence: row.evidence_json ? JSON.parse(row.evidence_json) : null,
+            status: row.status,
+            resolution:
+              resolution && typeof resolution.resolution === 'string'
+                ? resolution.resolution
+                : null,
+            resolutionDetails: resolution,
+            resolvedAt: row.resolved_at,
+            resolvedBy: row.resolved_by,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          };
+        }),
       });
     });
   }
@@ -508,21 +488,6 @@ export function registerOrchestrationRoutes(
       });
     });
   }
-
-  app.get('/api/debug/queue', async (request) => {
-    const context = contextFromRequest(request);
-    const rows = db
-      .prepare(
-        `SELECT t.id AS taskId, t.step_id AS stepId, t.task_type AS taskType,
-                t.capability_key AS capabilityKey, t.capability_version AS capabilityVersion,
-                t.operation_id AS operationId, t.attempt, t.state,
-                t.worker_id AS workerId, t.deadline_at AS deadlineAt, t.reserved_tokens AS reservedTokens
-         FROM tasks t WHERE t.tenant_id = ? AND t.app_id = ?
-         ORDER BY t.created_at DESC LIMIT 100`,
-      )
-      .all(context.tenantId, context.appId);
-    return ok({ tasks: rows });
-  });
 }
 
 export function workflowContextForResponse(definition: WorkflowDefinition) {

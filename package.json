@@ -10,7 +10,7 @@
   },
   "scripts": {
     "demo": "bash scripts/demo.sh",
-    "dev": "node foundation/development/generators/contracts-cli.mjs generate && concurrently -k -n contracts,server,worker,web -c yellow,blue,green,magenta \"node foundation/development/generators/contracts-cli.mjs watch\" \"node --import tsx apps/server/src/main.ts\" \"node --import tsx apps/worker/src/main.ts\" \"vite --config apps/web/vite.config.ts\"",
+    "dev": "node scripts/dev.mjs",
     "install:template": "pnpm install --frozen-lockfile",
     "verify:template": "pnpm verify:core && pnpm test:ui",
     "verify:template:core": "pnpm verify:core",
@@ -27,7 +27,7 @@
     "typecheck:web": "tsc -p foundation/config/tsconfig.web.json",
     "typecheck:server": "tsc -p foundation/config/tsconfig.server.json",
     "typecheck:worker": "tsc -p foundation/config/tsconfig.worker.json",
-    "typecheck:test": "tsc -p foundation/config/tsconfig.test.json",
+    "typecheck:test": "node foundation/development/checks/typecheck.mjs test",
     "test:codegen": "node --import tsx --test tests/codegen/*.test.ts",
     "test:module": "node foundation/development/checks/module-test-runner.mjs",
     "test:s01": "node --import tsx tools/flash/S01.probe.mjs",

@@ -1,5 +1,6 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { TenantContext } from '../../../foundation/runtime/core/context.js';
+import type { AuthenticatedContext } from '../../../foundation/runtime/server/auth.js';
 import { badRequest, conflict, HttpError, notFound } from '../../../foundation/runtime/core/errors.js';
 import { stableJson } from '../../../foundation/runtime/core/stable-json.js';
 import {
@@ -40,6 +41,7 @@ import {
 import type { RuntimePolicies } from './policies.js';
 import { WorkflowRuntime } from './workflow-runtime.js';
 import { WorkflowRegistry } from './workflow-registry.js';
+import type { TaskQueueNotifier } from './notifier.js';
 
 export interface WorkerScope {
   tenantId: string;
@@ -61,7 +63,7 @@ export interface LocalWorkerIdentityConfig {
 
 export interface AuthenticatedWorker {
   principal: LocalWorkerPrincipal;
-  context: TenantContext;
+  context: AuthenticatedContext;
 }
 
 export interface SessionServiceOptions {
@@ -78,6 +80,7 @@ export interface SessionServiceOptions {
   receiptTtlMs?: number;
   policies?: RuntimePolicies;
   runtime?: Pick<WorkflowRuntime, 'sweepTimeouts'>;
+  notifier?: TaskQueueNotifier;
 }
 
 export interface LeasedTaskView {
@@ -198,38 +201,6 @@ interface NormalizedBinding {
   localConcurrency: number;
 }
 
-export function defaultLocalWorkerIdentity(
-  env: NodeJS.ProcessEnv = process.env,
-): LocalWorkerIdentityConfig {
-  const flag = (env.AINS_LOCAL_IDENTITY ?? '').trim().toLowerCase();
-  if (flag === 'disabled' || flag === 'off' || flag === '0' || flag === 'false') {
-    return { mode: 'local', principals: [] };
-  }
-  return {
-    mode: 'local',
-    principals: [
-      {
-        principalId: env.WORKER_PRINCIPAL ?? 'local-worker',
-        token: env.WORKER_TOKEN ?? 'local-worker-token',
-        scopes: [
-          {
-            tenantId: env.DEMO_TENANT_ID ?? 'demo-tenant',
-            appId: env.DEMO_APP_ID ?? 'demo-app',
-          },
-        ],
-        storageScope: env.WORKER_STORAGE_SCOPE ?? 'local',
-      },
-    ],
-  };
-}
-
-function tokenMatches(expected: string, provided: string): boolean {
-  const left = Buffer.from(expected);
-  const right = Buffer.from(provided);
-  if (left.length !== right.length) return false;
-  return timingSafeEqual(left, right);
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -240,7 +211,6 @@ export class WorkerSessionService {
   private readonly capabilities: CapabilityRegistry;
   private readonly environment: string;
   private readonly now: () => Date;
-  private readonly identity: LocalWorkerIdentityConfig;
   private readonly releases: ReleaseManifest[];
   private readonly heartbeatIntervalMs: number;
   private readonly onlineTtlMs: number;
@@ -248,6 +218,7 @@ export class WorkerSessionService {
   private readonly receiptTtlMs: number;
   private readonly policies: RuntimePolicies | undefined;
   private readonly sweepRuntime: Pick<WorkflowRuntime, 'sweepTimeouts'>;
+  private readonly notifier: TaskQueueNotifier | undefined;
 
   constructor(options: SessionServiceOptions) {
     this.db = options.db;
@@ -257,7 +228,6 @@ export class WorkerSessionService {
     this.environment = assertDatabaseEnvironment(this.db, options.environment ?? 'local', {
       now: this.now,
     });
-    this.identity = options.identity ?? { mode: 'local', principals: [] };
     this.releases =
       options.releases ?? [buildLocalReleaseManifest(options.capabilities.list())];
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
@@ -265,6 +235,7 @@ export class WorkerSessionService {
     this.expireTtlMs = options.expireTtlMs ?? HEARTBEAT_EXPIRE_TTL_MS;
     this.receiptTtlMs = options.receiptTtlMs ?? 600_000;
     this.policies = options.policies;
+    this.notifier = options.notifier;
     this.sweepRuntime =
       options.runtime ??
       new WorkflowRuntime({
@@ -273,6 +244,7 @@ export class WorkerSessionService {
         contracts: this.contracts,
         capabilities: this.capabilities,
         environment: this.environment,
+        notifier: this.notifier,
         now: this.now,
       });
   }
@@ -336,75 +308,50 @@ export class WorkerSessionService {
     throw new HttpError(status, code, message);
   }
 
-  authenticate(input: {
-    principalId?: string;
-    token?: string;
-    context: TenantContext;
-  }): AuthenticatedWorker {
-    const { context } = input;
-    const actor = input.principalId?.trim() || 'anonymous';
-    if (!this.identity || this.identity.mode !== 'local' || this.identity.principals.length === 0) {
-      return this.authRejection(
+  authenticate(context: AuthenticatedContext): AuthenticatedWorker {
+    if (!context.roles?.includes('worker')) {
+      throw new HttpError(403, 'WORKER_FORBIDDEN', 'Worker role required');
+    }
+    const principalId = (context.principalId ?? context.userId ?? '').trim();
+    if (!principalId) {
+      this.authRejection(
         context,
-        actor,
+        'anonymous',
         401,
         'WORKER_UNAUTHENTICATED',
-        'Worker identity is not enabled',
-        'local_identity_disabled',
+        'Worker principal is required',
+        'principal_missing',
       );
     }
-    if (!input.principalId?.trim() || !input.token?.trim()) {
-      return this.authRejection(
+    if (!context.tenantId?.trim() || !context.appId?.trim()) {
+      this.authRejection(
         context,
-        actor,
-        401,
-        'WORKER_UNAUTHENTICATED',
-        'Worker principal and token are required',
-        'credentials_missing',
-      );
-    }
-    if (!context.tenantId || !context.appId) {
-      return this.authRejection(
-        context,
-        actor,
+        principalId,
         401,
         'WORKER_SCOPE_REQUIRED',
-        'Worker scope headers are required',
+        'Worker scope is required',
         'scope_missing',
       );
     }
-    const principal = this.identity.principals.find(
-      (candidate) => candidate.principalId === input.principalId,
-    );
-    if (!principal || !tokenMatches(principal.token, input.token as string)) {
-      return this.authRejection(
-        context,
-        actor,
-        401,
-        'WORKER_UNAUTHENTICATED',
-        'Worker identity is not recognized',
-        'credentials_invalid',
-      );
-    }
-    const allowed = principal.scopes.some(
-      (scope) => scope.tenantId === context.tenantId && scope.appId === context.appId,
-    );
-    if (!allowed) {
-      return this.authRejection(
-        context,
-        principal.principalId,
-        403,
-        'WORKER_SCOPE_FORBIDDEN',
-        'Worker identity is not authorized for this scope',
-        'scope_not_allowed',
-      );
-    }
+    const releases = context.releases ? [...context.releases] : undefined;
+    const storageScope = context.storageScope;
+    const principal: LocalWorkerPrincipal = {
+      principalId,
+      token: '',
+      scopes: [{ tenantId: context.tenantId, appId: context.appId }],
+      ...(releases !== undefined ? { releases } : {}),
+      ...(storageScope !== undefined ? { storageScope } : {}),
+    };
     return {
       principal,
       context: {
         tenantId: context.tenantId,
         appId: context.appId,
-        userId: principal.principalId,
+        userId: principalId,
+        roles: context.roles,
+        principalId,
+        ...(releases !== undefined ? { releases } : {}),
+        ...(storageScope !== undefined ? { storageScope } : {}),
       },
     };
   }
@@ -1107,6 +1054,136 @@ export class WorkerSessionService {
     return result.value;
   }
 
+  private preparePollCandidates(params: {
+    row: SessionRow;
+    bindings: BindingRow[];
+    bindingByRef: Map<string, BindingRow>;
+    allowedSet: Set<string>;
+    request: WorkerPollV2;
+    scope: TenantContext;
+    nowMs: number;
+    nowIso: string;
+  }): PreparedCandidate[] {
+    const { row, bindings, bindingByRef, allowedSet, request, scope, nowMs, nowIso } = params;
+    const leaseRows = this.db
+      .prepare(
+        `SELECT worker_id, session_id, capability_key, capability_version FROM tasks
+         WHERE tenant_id = ? AND app_id = ? AND state = 'LEASED'
+           AND (deadline_at IS NULL OR deadline_at > ?)`,
+      )
+      .all(scope.tenantId, scope.appId, nowIso) as unknown as Array<{
+      worker_id: string | null;
+      session_id: string | null;
+      capability_key: string | null;
+      capability_version: number | null;
+    }>;
+    const instanceLeases: EligibilityLease[] = [];
+    for (const lease of leaseRows) {
+      if (
+        lease.worker_id !== row.instance_id ||
+        !lease.capability_key ||
+        lease.capability_version === null
+      ) {
+        continue;
+      }
+      instanceLeases.push({
+        instanceId: row.instance_id,
+        ref: `${lease.capability_key}@${lease.capability_version}`,
+      });
+    }
+
+    const candidates = this.db
+      .prepare(
+        `SELECT t.id, t.process_id, t.tenant_id, t.app_id, t.step_id, t.task_type,
+                t.capability_key, t.capability_version, t.operation_id, t.attempt,
+                t.state, t.input_json, t.timeout_ms, t.available_at, t.deadline_at,
+                t.storage_scope, t.created_at, p.resolved_json AS resolved_json,
+                p.trace_id AS trace_id, p.workflow_id AS workflow_id,
+                p.workflow_version AS workflow_version
+         FROM tasks t
+         JOIN processes p ON p.id = t.process_id
+         WHERE t.tenant_id = ? AND t.app_id = ? AND t.state = 'QUEUED'
+           AND t.available_at <= ?
+           AND (t.queue_deadline_at IS NULL OR t.queue_deadline_at > ?)
+           AND t.capability_key IS NOT NULL AND t.capability_version IS NOT NULL
+         ORDER BY t.available_at ASC, t.created_at ASC, t.id ASC`,
+      )
+      .all(scope.tenantId, scope.appId, nowIso, nowIso) as unknown as SessionTaskRow[];
+
+    const prepared: PreparedCandidate[] = [];
+    for (const candidate of candidates) {
+      const ref = `${candidate.capability_key}@${candidate.capability_version}`;
+      if (!allowedSet.has(ref)) continue;
+      if (
+        candidate.storage_scope !== null &&
+        candidate.storage_scope !== undefined &&
+        candidate.storage_scope !== row.storage_scope
+      ) {
+        continue;
+      }
+      const binding = bindingByRef.get(ref);
+      if (!binding || binding.readiness !== 'READY') continue;
+      if (!this.capabilities.has(ref)) continue;
+      const contract = this.capabilities.getByRef(ref);
+      const expected = contractDigestFor(contract, binding.digest_format);
+      if (!expected || expected !== binding.contract_digest) continue;
+      const resolved = candidate.resolved_json
+        ? (JSON.parse(candidate.resolved_json) as {
+            capabilities?: Array<{ stepId: string; ref: string; contractDigest: string }>;
+          })
+        : null;
+      const pin = resolved?.capabilities?.find(
+        (candidatePin) => candidatePin.stepId === candidate.step_id,
+      );
+      if (!pin || pin.ref !== ref || pin.contractDigest !== fullContractDigest(contract)) {
+        continue;
+      }
+      const paused = this.policies?.isPaused(
+        scope,
+        ref,
+        contract.owner,
+        row.instance_id,
+      ) ?? { paused: false, reasons: [] };
+      const draining = this.policies?.isDraining(scope, row.instance_id) ?? false;
+      const snapshot: EligibilitySession = {
+        sessionId: row.session_id,
+        instanceId: row.instance_id,
+        generation: row.generation,
+        status: row.status,
+        registeredAt: row.registered_at,
+        lastSeenAt: row.last_seen_at,
+        freeSlots: row.free_slots,
+        maxConcurrency: row.max_concurrency,
+        draining,
+        bindings: bindings.map((item) => ({
+          ref: item.ref,
+          key: item.capability_key,
+          version: Number(item.capability_version),
+          digestFormat: item.digest_format,
+          contractDigest: item.contract_digest,
+          readiness: item.readiness,
+          reason: item.reason,
+          localConcurrency: item.local_concurrency ?? row.max_concurrency,
+        })),
+      };
+      const eligibility = evaluateCapabilityEligibility({
+        ref,
+        expectedDigests: { [binding.digest_format]: expected },
+        policy: {
+          paused: paused.paused,
+          reason: paused.reasons[0]?.code ?? null,
+        },
+        sessions: [snapshot],
+        leases: instanceLeases,
+        nowMs,
+        requestFreeSlots: request.freeSlots,
+      });
+      if (!eligibility.dispatchable) continue;
+      prepared.push({ row: candidate, ref, binding });
+    }
+    return prepared;
+  }
+
   poll(worker: AuthenticatedWorker, sessionId: string, input: unknown): PollResponse {
     if (isRecord(input) && Object.hasOwn(input, 'refs') && Array.isArray(input.refs) && input.refs.length === 0) {
       throw badRequest('INVALID_BINDINGS', 'refs must not be an empty array');
@@ -1165,6 +1242,89 @@ export class WorkerSessionService {
       });
     }
 
+    const requestDigest = sha256Hex(
+      stableJson({
+        sessionId,
+        requestId: request.requestId,
+        freeSlots: request.freeSlots,
+        refs: request.refs === undefined ? null : [...request.refs].sort(),
+        waitMs: request.waitMs === undefined ? null : request.waitMs,
+      }),
+    );
+
+    // Read-only fast path: an idle poll must not open a write transaction or
+    // persist a request receipt.
+    const fastSessionReady =
+      preflight !== undefined &&
+      preflight.environment === this.environment &&
+      preflight.tenant_id === scope.tenantId &&
+      preflight.app_id === scope.appId &&
+      preflight.principal_id === worker.principal.principalId &&
+      preflight.status === 'ACTIVE' &&
+      this.runtimeOf(preflight, nowMs).state === 'ONLINE';
+    if (fastSessionReady && preflight) {
+      const bindings = this.bindingsForSession(sessionId);
+      const bindingByRef = new Map(bindings.map((binding) => [binding.ref, binding]));
+      const allowedSet = new Set(
+        request.refs === undefined ? bindings.map((binding) => binding.ref) : request.refs,
+      );
+      const receipt = this.db
+        .prepare(
+          `SELECT request_digest, response_json, expires_at FROM request_receipts
+           WHERE environment = ? AND tenant_id = ? AND app_id = ? AND principal_id = ?
+             AND action = 'session.poll' AND request_id = ?`,
+        )
+        .get(
+          this.environment,
+          scope.tenantId,
+          scope.appId,
+          worker.principal.principalId,
+          request.requestId,
+        ) as { request_digest: string; response_json: string; expires_at: string } | undefined;
+      if (!receipt) {
+        const candidates = this.preparePollCandidates({
+          row: preflight,
+          bindings,
+          bindingByRef,
+          allowedSet,
+          request,
+          scope,
+          nowMs,
+          nowIso,
+        });
+        if (candidates.length === 0) {
+          return { task: null, nextPollAfterMs: 0 };
+        }
+      } else if (receipt.request_digest === requestDigest && receipt.expires_at > nowIso) {
+        const stored = JSON.parse(receipt.response_json) as PollResponse;
+        if (!stored.task) return stored;
+        const task = this.db
+          .prepare(
+            `SELECT id, state, session_id, lease_token_hash, deadline_at FROM tasks
+             WHERE id = ? AND tenant_id = ? AND app_id = ?`,
+          )
+          .get(stored.task.id, scope.tenantId, scope.appId) as
+          | {
+              id: string;
+              state: string;
+              session_id: string | null;
+              lease_token_hash: string | null;
+              deadline_at: string | null;
+            }
+          | undefined;
+        if (
+          task &&
+          task.state === 'LEASED' &&
+          task.session_id === sessionId &&
+          task.lease_token_hash === sha256Hex(stored.task.leaseToken) &&
+          task.deadline_at &&
+          task.deadline_at > nowIso
+        ) {
+          return stored;
+        }
+      }
+    }
+
     const result = runInTransaction<{ value: PollResponse } | { error: HttpError }>(this.db, () => {
       const access = this.resolveSessionAccess(worker, sessionId, this.sessionRow(sessionId));
       if ('error' in access) return access;
@@ -1221,14 +1381,6 @@ export class WorkerSessionService {
         allowedRefs = [...request.refs].sort();
       }
       const allowedSet = new Set(allowedRefs);
-      const requestDigest = sha256Hex(
-        stableJson({
-          sessionId,
-          requestId: request.requestId,
-          freeSlots: request.freeSlots,
-          refs: request.refs === undefined ? null : [...request.refs].sort(),
-        }),
-      );
       const receipt = this.db
         .prepare(
           `SELECT request_digest, response_json, expires_at FROM request_receipts
@@ -1294,124 +1446,18 @@ export class WorkerSessionService {
         return { value: stored };
       }
 
-      const leaseRows = this.db
-        .prepare(
-          `SELECT worker_id, session_id, capability_key, capability_version FROM tasks
-           WHERE tenant_id = ? AND app_id = ? AND state = 'LEASED'
-             AND (deadline_at IS NULL OR deadline_at > ?)`,
-        )
-        .all(scope.tenantId, scope.appId, nowIso) as unknown as Array<{
-        worker_id: string | null;
-        session_id: string | null;
-        capability_key: string | null;
-        capability_version: number | null;
-      }>;
-      const instanceLeases: EligibilityLease[] = [];
-      for (const lease of leaseRows) {
-        if (
-          lease.worker_id !== row.instance_id ||
-          !lease.capability_key ||
-          lease.capability_version === null
-        ) {
-          continue;
-        }
-        instanceLeases.push({
-          instanceId: row.instance_id,
-          ref: `${lease.capability_key}@${lease.capability_version}`,
-        });
-      }
+      const prepared = this.preparePollCandidates({
+        row,
+        bindings,
+        bindingByRef,
+        allowedSet,
+        request,
+        scope,
+        nowMs,
+        nowIso,
+      });
 
-      const candidates = this.db
-        .prepare(
-          `SELECT t.id, t.process_id, t.tenant_id, t.app_id, t.step_id, t.task_type,
-                  t.capability_key, t.capability_version, t.operation_id, t.attempt,
-                  t.state, t.input_json, t.timeout_ms, t.available_at, t.deadline_at,
-                  t.storage_scope, t.created_at, p.resolved_json AS resolved_json,
-                  p.trace_id AS trace_id, p.workflow_id AS workflow_id,
-                  p.workflow_version AS workflow_version
-           FROM tasks t
-           JOIN processes p ON p.id = t.process_id
-           WHERE t.tenant_id = ? AND t.app_id = ? AND t.state = 'QUEUED'
-             AND t.available_at <= ?
-             AND (t.queue_deadline_at IS NULL OR t.queue_deadline_at > ?)
-             AND t.capability_key IS NOT NULL AND t.capability_version IS NOT NULL
-           ORDER BY t.available_at ASC, t.created_at ASC, t.id ASC`,
-        )
-        .all(scope.tenantId, scope.appId, nowIso, nowIso) as unknown as SessionTaskRow[];
-
-      const prepared: PreparedCandidate[] = [];
-      for (const candidate of candidates) {
-        const ref = `${candidate.capability_key}@${candidate.capability_version}`;
-        if (!allowedSet.has(ref)) continue;
-        if (
-          candidate.storage_scope !== null &&
-          candidate.storage_scope !== undefined &&
-          candidate.storage_scope !== row.storage_scope
-        ) {
-          continue;
-        }
-        const binding = bindingByRef.get(ref);
-        if (!binding || binding.readiness !== 'READY') continue;
-        if (!this.capabilities.has(ref)) continue;
-        const contract = this.capabilities.getByRef(ref);
-        const expected = contractDigestFor(contract, binding.digest_format);
-        if (!expected || expected !== binding.contract_digest) continue;
-        const resolved = candidate.resolved_json
-          ? (JSON.parse(candidate.resolved_json) as {
-              capabilities?: Array<{ stepId: string; ref: string; contractDigest: string }>;
-            })
-          : null;
-        const pin = resolved?.capabilities?.find(
-          (candidatePin) => candidatePin.stepId === candidate.step_id,
-        );
-        if (!pin || pin.ref !== ref || pin.contractDigest !== fullContractDigest(contract)) {
-          continue;
-        }
-        const paused = this.policies?.isPaused(
-          scope,
-          ref,
-          contract.owner,
-          row.instance_id,
-        ) ?? { paused: false, reasons: [] };
-        const draining = this.policies?.isDraining(scope, row.instance_id) ?? false;
-        const snapshot: EligibilitySession = {
-          sessionId: row.session_id,
-          instanceId: row.instance_id,
-          generation: row.generation,
-          status: row.status,
-          registeredAt: row.registered_at,
-          lastSeenAt: row.last_seen_at,
-          freeSlots: row.free_slots,
-          maxConcurrency: row.max_concurrency,
-          draining,
-          bindings: bindings.map((item) => ({
-            ref: item.ref,
-            key: item.capability_key,
-            version: Number(item.capability_version),
-            digestFormat: item.digest_format,
-            contractDigest: item.contract_digest,
-            readiness: item.readiness,
-            reason: item.reason,
-            localConcurrency: item.local_concurrency ?? row.max_concurrency,
-          })),
-        };
-        const eligibility = evaluateCapabilityEligibility({
-          ref,
-          expectedDigests: { [binding.digest_format]: expected },
-          policy: {
-            paused: paused.paused,
-            reason: paused.reasons[0]?.code ?? null,
-          },
-          sessions: [snapshot],
-          leases: instanceLeases,
-          nowMs,
-          requestFreeSlots: request.freeSlots,
-        });
-        if (!eligibility.dispatchable) continue;
-        prepared.push({ row: candidate, ref, binding });
-      }
-
-      let response: PollResponse = { task: null, nextPollAfterMs: 180 };
+      let response: PollResponse = { task: null, nextPollAfterMs: 0 };
       for (const candidate of prepared) {
         const leaseToken = randomBytes(24).toString('base64url');
         const deadlineAt = new Date(nowMs + candidate.row.timeout_ms).toISOString();
@@ -1482,28 +1528,106 @@ export class WorkerSessionService {
         };
         break;
       }
-      this.db
-        .prepare(
-          `INSERT INTO request_receipts
-            (environment, tenant_id, app_id, principal_id, action, request_id,
-             request_digest, response_json, expires_at, created_at)
-           VALUES (?, ?, ?, ?, 'session.poll', ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          this.environment,
-          scope.tenantId,
-          scope.appId,
-          worker.principal.principalId,
-          request.requestId,
-          requestDigest,
-          stableJson(response),
-          new Date(nowMs + this.receiptTtlMs).toISOString(),
-          nowIso,
-        );
+      if (response.task !== null) {
+        this.db
+          .prepare(
+            `INSERT INTO request_receipts
+              (environment, tenant_id, app_id, principal_id, action, request_id,
+               request_digest, response_json, expires_at, created_at)
+             VALUES (?, ?, ?, ?, 'session.poll', ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            this.environment,
+            scope.tenantId,
+            scope.appId,
+            worker.principal.principalId,
+            request.requestId,
+            requestDigest,
+            stableJson(response),
+            new Date(nowMs + this.receiptTtlMs).toISOString(),
+            nowIso,
+          );
+      }
       return { value: response };
     });
     if ('error' in result) throw result.error;
     return result.value;
+  }
+
+  async pollWait(
+    worker: AuthenticatedWorker,
+    sessionId: string,
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<PollResponse> {
+    const first = this.poll(worker, sessionId, input);
+    if (first.task !== null) return first;
+    const rawWaitMs =
+      isRecord(input) && typeof input.waitMs === 'number' ? input.waitMs : 0;
+    const waitMs = Math.min(Math.max(Math.floor(rawWaitMs), 0), 30_000);
+    if (waitMs <= 0 || !this.notifier) return first;
+    const outcome = await this.notifier.waitForWork(
+      worker.context.tenantId,
+      worker.context.appId,
+      waitMs,
+      signal,
+    );
+    if (outcome !== 'notified') return { task: null, nextPollAfterMs: 0 };
+    return this.poll(worker, sessionId, input);
+  }
+
+  cleanupExpired(options: { limit?: number } = {}): {
+    requestReceipts: number;
+    changePreviews: number;
+  } {
+    const rawLimit = options.limit ?? 200;
+    const limit =
+      typeof rawLimit === 'number' && Number.isSafeInteger(rawLimit) && rawLimit > 0
+        ? Math.min(rawLimit, 1000)
+        : 200;
+    const nowIso = this.timestamp();
+    const hasReceipts = this.db
+      .prepare('SELECT 1 AS found FROM request_receipts WHERE expires_at <= ? LIMIT 1')
+      .get(nowIso);
+    const hasPreviews = this.db
+      .prepare('SELECT 1 AS found FROM change_previews WHERE expires_at <= ? LIMIT 1')
+      .get(nowIso);
+    let requestReceipts = 0;
+    let changePreviews = 0;
+    if (!hasReceipts && !hasPreviews) {
+      return { requestReceipts, changePreviews };
+    }
+    runInTransaction(this.db, () => {
+      if (hasReceipts) {
+        const deleted = this.db
+          .prepare(
+            `DELETE FROM request_receipts
+             WHERE rowid IN (
+               SELECT rowid FROM request_receipts
+               WHERE expires_at <= ?
+               ORDER BY expires_at ASC, rowid ASC
+               LIMIT ?
+             )`,
+          )
+          .run(nowIso, limit);
+        requestReceipts = Number(deleted.changes);
+      }
+      if (hasPreviews) {
+        const deleted = this.db
+          .prepare(
+            `DELETE FROM change_previews
+             WHERE preview_id IN (
+               SELECT preview_id FROM change_previews
+               WHERE expires_at <= ?
+               ORDER BY expires_at ASC, preview_id ASC
+               LIMIT ?
+             )`,
+          )
+          .run(nowIso, limit);
+        changePreviews = Number(deleted.changes);
+      }
+    });
+    return { requestReceipts, changePreviews };
   }
 
   assertReportAccess(worker: AuthenticatedWorker, taskId: string, sessionId: unknown): string {
@@ -1716,7 +1840,11 @@ export class WorkerSessionService {
   }
 
 
-  onlineRefs(context: TenantContext): string[] {
+  onlineWorkers(context: TenantContext): Array<{
+    workerId: string;
+    lastSeenAt: string;
+    refs: string[];
+  }> {
     const nowMs = this.now().getTime();
     const rows = this.db
       .prepare(
@@ -1724,12 +1852,30 @@ export class WorkerSessionService {
          WHERE environment = ? AND tenant_id = ? AND app_id = ? AND status = 'ACTIVE'`,
       )
       .all(this.environment, context.tenantId, context.appId) as unknown as SessionRow[];
-    const refs = new Set<string>();
+    const workers: Array<{
+      workerId: string;
+      lastSeenAt: string;
+      refs: string[];
+    }> = [];
     for (const row of rows) {
       if (this.runtimeOf(row, nowMs).state !== 'ONLINE') continue;
-      for (const binding of this.bindingsForSession(row.session_id)) {
-        if (binding.readiness === 'READY') refs.add(binding.ref);
-      }
+      const refs = this.bindingsForSession(row.session_id)
+        .filter((binding) => binding.readiness === 'READY')
+        .map((binding) => binding.ref)
+        .sort();
+      workers.push({
+        workerId: row.instance_id,
+        lastSeenAt: row.last_seen_at ?? row.registered_at,
+        refs,
+      });
+    }
+    return workers;
+  }
+
+  onlineRefs(context: TenantContext): string[] {
+    const refs = new Set<string>();
+    for (const worker of this.onlineWorkers(context)) {
+      for (const ref of worker.refs) refs.add(ref);
     }
     return Array.from(refs).sort();
   }

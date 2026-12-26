@@ -1,28 +1,26 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../core/errors.js';
-import type { TenantContext } from '../core/context.js';
+import {
+  getAuthTokenService,
+  type AuthenticatedContext,
+} from './auth.js';
 
-export interface TenantContextDefaults {
-  tenantId?: string;
-  appId?: string;
-  userId?: string;
-}
+export * from './auth.js';
 
-export function contextFromRequest(
-  request: FastifyRequest,
-  defaults: TenantContextDefaults = {},
-): TenantContext {
-  const headers = request.headers;
-  const pick = (name: string, fallback: string): string => {
-    const raw = headers[name];
-    const value = Array.isArray(raw) ? raw[0] : raw;
-    return (value ?? '').toString().trim() || fallback;
-  };
-  return {
-    tenantId: pick('x-tenant-id', defaults.tenantId ?? 'demo-tenant'),
-    appId: pick('x-app-id', defaults.appId ?? 'demo-app'),
-    userId: pick('x-user-id', defaults.userId ?? 'demo-user'),
-  };
+export function contextFromRequest(request: FastifyRequest): AuthenticatedContext {
+  const raw = request.headers.authorization;
+  const header = Array.isArray(raw) ? raw[0] : raw;
+  const value = typeof header === 'string' ? header.trim() : '';
+  const match = /^Bearer\s+(.+)$/i.exec(value);
+  const token = match?.[1]?.trim();
+  if (!token) {
+    throw new HttpError(401, 'AUTH_REQUIRED', 'Authentication required');
+  }
+  const auth = getAuthTokenService(request.server);
+  if (!auth) {
+    throw new HttpError(500, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured');
+  }
+  return auth.verify(token);
 }
 
 export function ok(data: unknown, msg = 'ok'): { status: number; msg: string; data: unknown } {
@@ -30,21 +28,44 @@ export function ok(data: unknown, msg = 'ok'): { status: number; msg: string; da
 }
 
 export function installHttpErrorHandler(app: FastifyInstance): void {
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     if (error instanceof HttpError) {
       return reply.code(error.status).send({
         status: error.status,
         code: error.code,
         msg: error.message,
-        details: error.details,
+        ...(error.details !== undefined ? { details: error.details } : {}),
       });
     }
-    const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
-    const message = error instanceof Error ? error.message : 'internal error';
-    return reply.code(statusCode).send({
-      status: statusCode,
+    const record = error as { statusCode?: unknown; code?: unknown; message?: unknown };
+    const statusCode =
+      typeof record.statusCode === 'number' && Number.isFinite(record.statusCode)
+        ? record.statusCode
+        : 500;
+    if (statusCode >= 400 && statusCode < 500) {
+      const errorCode =
+        typeof record.code === 'string' && record.code.length > 0 ? record.code : 'BAD_REQUEST';
+      const safeMessage =
+        error instanceof Error && error.message
+          ? error.message
+          : typeof record.message === 'string' && record.message
+            ? record.message
+            : 'Bad Request';
+      return reply.code(statusCode).send({
+        status: statusCode,
+        code: errorCode,
+        msg: safeMessage,
+      });
+    }
+    const finalStatus = statusCode >= 500 ? statusCode : 500;
+    request.log.error(
+      { err: error, method: request.method, url: request.url },
+      'Unhandled request error',
+    );
+    return reply.code(finalStatus).send({
+      status: finalStatus,
       code: 'INTERNAL_ERROR',
-      msg: message,
+      msg: 'Internal server error',
     });
   });
 }
