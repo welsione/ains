@@ -31,7 +31,11 @@ function workerEnv() {
   const appId = (process.env.AINS_APP_ID ?? process.env.DEMO_APP_ID ?? 'demo-app').trim();
   const principalId = (process.env.WORKER_PRINCIPAL ?? 'local-worker').trim() || 'local-worker';
   const releaseId = process.env.AINS_RELEASE_ID ?? 'local-build';
-  const explicitToken = (process.env.WORKER_TOKEN ?? '').trim();
+  const explicitToken = (
+    process.env.AINS_WORKER_TOKEN ??
+    process.env.WORKER_TOKEN ??
+    ''
+  ).trim();
   const authSecret = (process.env.AINS_AUTH_SECRET ?? '').trim();
   let token: string;
   if (explicitToken.startsWith('ains1.')) {
@@ -44,14 +48,15 @@ function workerEnv() {
       appId,
       roles: ['worker'],
       releases: [releaseId],
+      exp: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
     });
   } else if (explicitToken) {
     throw new Error(
-      'WORKER_TOKEN must be a signed ains1.* token, or AINS_AUTH_SECRET is required to mint one',
+      'AINS_WORKER_TOKEN / WORKER_TOKEN must be a signed ains1.* token, or AINS_AUTH_SECRET is required to mint one',
     );
   } else {
     throw new Error(
-      'Worker authentication requires WORKER_TOKEN (ains1.* signed token) or AINS_AUTH_SECRET to mint a worker token',
+      'Worker authentication requires AINS_WORKER_TOKEN (or WORKER_TOKEN) as a signed ains1.* token, or AINS_AUTH_SECRET to mint one',
     );
   }
   return {

@@ -10,6 +10,11 @@ async function main(): Promise<void> {
   const authSecret = resolveAuthSecret();
   const auth = createAuthTokenService({ secret: authSecret });
   const configuredWebToken = process.env.AINS_WEB_AUTH_TOKEN?.trim();
+  const parsedWebTtl = Number(process.env.AINS_WEB_TOKEN_TTL_SECONDS);
+  const webTokenTtlSeconds =
+    Number.isFinite(parsedWebTtl) && parsedWebTtl > 0
+      ? Math.floor(parsedWebTtl)
+      : 12 * 60 * 60;
   const webAuthToken =
     configuredWebToken ||
     (process.env.AINS_DISABLE_LOCAL_WEB_TOKEN === 'true'
@@ -19,6 +24,7 @@ async function main(): Promise<void> {
           tenantId: process.env.AINS_TENANT_ID ?? 'demo-tenant',
           appId: process.env.AINS_APP_ID ?? 'demo-app',
           roles: ['user'],
+          exp: Math.floor(Date.now() / 1000) + webTokenTtlSeconds,
         }));
   const root = await buildRootApp({
     serveStatic: process.env.AINS_SERVE_STATIC !== 'false',

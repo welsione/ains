@@ -317,9 +317,8 @@ try {
   await waitOpsText('ops-consumers', '抓取');
 
   // A19: read-only role cannot operate; refresh failure keeps last observation time.
-  const roleValueViewer = await page.getByTestId('ops-role').inputValue();
   const readonlyBlockedWide =
-    roleValueViewer === 'viewer' &&
+    (await page.getByTestId('ops-token-input').isVisible()) &&
     (await page.getByTestId('ops-pause-capability').isDisabled()) &&
     (await page.getByTestId('ops-readonly').isVisible());
   const observedBeforeFailure = (await page.getByTestId('ops-observed-at').innerText()).trim();
@@ -336,7 +335,10 @@ try {
   await page.getByTestId('ops-refresh').click();
   await page.waitForFunction(() => !document.querySelector('[data-testid="ops-error"]'), undefined, { timeout: 15000 });
 
-  await page.getByTestId('ops-role').selectOption('admin-demo');
+  const adminDemoToken = authHeaders('admin-demo', ['operator']).authorization.slice('Bearer '.length);
+  await page.getByTestId('ops-token-input').fill(adminDemoToken);
+  await page.getByTestId('ops-token-apply').click();
+  await page.getByTestId('ops-auth-status').waitFor({ timeout: 15000 });
   await page.getByTestId('ops-pause-capability').click();
   await page.getByTestId('ops-preview').waitFor({ timeout: 15000 });
   const previewBeforeConflict = await page.getByTestId('ops-preview').innerText();
@@ -453,7 +455,11 @@ try {
   await page.goto(`${baseUrl}/#page:governance:operations`, { waitUntil: 'domcontentloaded' });
   await page.getByTestId('operations-page').waitFor({ timeout: 15000 });
   await waitOpsText('ops-observed-at', '数据观测时间');
-  await page.getByTestId('ops-role').selectOption('admin-demo');
+  if (await page.getByTestId('ops-token-input').isVisible().catch(() => false)) {
+    await page.getByTestId('ops-token-input').fill(adminDemoToken);
+    await page.getByTestId('ops-token-apply').click();
+    await page.getByTestId('ops-auth-status').waitFor({ timeout: 15000 });
+  }
   await waitOpsText('ops-capability-detail', '分析内容并评分');
   const narrowNoOverflowInitial = await page.evaluate(
     () => document.documentElement.scrollWidth <= window.innerWidth + 1 && document.body.scrollWidth <= window.innerWidth + 1,

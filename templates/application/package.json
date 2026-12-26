@@ -11,7 +11,7 @@
   "scripts": {
     "generate:contracts": "node vendor/ains/tools/contracts-cli.mjs generate",
     "check:contracts": "node vendor/ains/tools/contracts-cli.mjs check",
-    "dev": "pnpm generate:contracts && concurrently --kill-others-on-fail -n contracts,server,worker,web -c yellow,blue,green,magenta \"node vendor/ains/tools/contracts-cli.mjs watch\" \"node --import tsx apps/server/src/main.ts\" \"node --import tsx apps/worker/src/main.ts\" \"vite --config apps/web/vite.config.ts\"",
+    "dev": "node scripts/dev.mjs",
     "demo": "bash scripts/demo.sh",
     "start": "pnpm generate:contracts && node --import tsx apps/server/src/main.ts",
     "worker": "pnpm generate:contracts && node --import tsx apps/worker/src/main.ts",

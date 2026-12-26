@@ -10,7 +10,7 @@
   },
   "scripts": {
     "demo": "bash scripts/demo.sh",
-    "dev": "node foundation/development/generators/contracts-cli.mjs generate && concurrently -k -n contracts,server,worker,web -c yellow,blue,green,magenta \"node foundation/development/generators/contracts-cli.mjs watch\" \"node --import tsx apps/server/src/main.ts\" \"node --import tsx apps/worker/src/main.ts\" \"vite --config apps/web/vite.config.ts\"",
+    "dev": "node scripts/dev.mjs",
     "install:template": "pnpm install --frozen-lockfile",
     "verify:template": "pnpm verify:core && pnpm test:ui",
     "verify:template:core": "pnpm verify:core",

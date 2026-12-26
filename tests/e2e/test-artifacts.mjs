@@ -407,7 +407,10 @@ try {
   const apiPort = await freePort();
   fs.writeFileSync(
     path.join(webStaticDir, 'config.js'),
-    `window.__AINS_CONFIG__ = { apiBaseUrl: ${JSON.stringify(`http://127.0.0.1:${apiPort}`)} };\n`,
+    `window.__AINS_CONFIG__ = ${JSON.stringify({
+      apiBaseUrl: `http://127.0.0.1:${apiPort}`,
+      authToken: cachedApiToken,
+    })};\n`,
   );
   const staticResult = await createStaticServer(webStaticDir);
   staticServer = staticResult.server;
@@ -423,6 +426,7 @@ try {
       DEMO_DB: dbPath,
       DEMO_DATA_DIR: dataDir,
       AINS_SERVE_STATIC: 'false',
+      AINS_CORS_ORIGINS: `http://127.0.0.1:${staticPort}`,
     },
     logs.api,
   );

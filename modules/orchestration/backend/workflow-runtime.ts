@@ -2428,6 +2428,72 @@ export class WorkflowRuntime {
       if (task.process_id !== process.id) {
         throw notFound('task');
       }
+
+      if (row.kind === 'USAGE_UNKNOWN') {
+        if (resolution === 'RETRY') {
+          throw badRequest(
+            'USAGE_RECONCILIATION_RETRY_FORBIDDEN',
+            'USAGE_UNKNOWN reconciliation items cannot trigger RETRY; resolve the paired OUTCOME_UNKNOWN item instead',
+          );
+        }
+        const usageResolutionPayload = {
+          resolution,
+          kind: 'USAGE_UNKNOWN',
+          usageOnly: true,
+          output: input.output ?? null,
+          error: input.error ?? null,
+          reason: input.reason ?? null,
+          idempotencyKey: input.idempotencyKey ?? null,
+        };
+        const updatedUsage = this.db
+          .prepare(
+            `UPDATE reconciliation_items
+             SET status = 'RESOLVED', resolution_json = ?, resolved_at = ?,
+                 resolved_by = ?, updated_at = ?
+             WHERE item_id = ? AND status = 'OPEN'`,
+          )
+          .run(
+            stableJson(usageResolutionPayload),
+            at,
+            context.userId ?? null,
+            at,
+            row.item_id,
+          );
+        if (Number(updatedUsage.changes) !== 1) {
+          throw conflict(
+            'RECONCILIATION_CONFLICT',
+            'Reconciliation item was resolved concurrently',
+          );
+        }
+        this.addEvent(
+          process.id,
+          context,
+          'reconciliation.resolved',
+          {
+            itemId: row.item_id,
+            kind: row.kind,
+            resolution,
+            usageOnly: true,
+            taskId: row.task_id,
+            stepId: task.step_id,
+            attempt: row.attempt,
+            operationId: row.operation_id,
+            reason: input.reason ?? null,
+            idempotencyKey: input.idempotencyKey ?? null,
+          },
+          at,
+        );
+        const finalUsageRow = this.db
+          .prepare('SELECT * FROM reconciliation_items WHERE item_id = ?')
+          .get(row.item_id) as unknown as ReconciliationItemRow;
+        const finalUsageProcess = this.getProcessRow(process.id)!;
+        return {
+          item: mapReconciliationItem(finalUsageRow),
+          process: mapProcess(finalUsageProcess),
+          idempotent: false,
+        };
+      }
+
       const cancelledAuditOnly =
         process.state === 'CANCELLED' && resolution === 'CONFIRMED_FAILED';
       if (process.state !== 'PENDING_RECONCILIATION' && !cancelledAuditOnly) {
@@ -2436,6 +2502,35 @@ export class WorkflowRuntime {
           `Process is ${process.state} and cannot resolve reconciliation items`,
           { processState: process.state, resolution },
         );
+      }
+
+      // Pre-validate output schema and downstream step input bindings BEFORE mutating any DB state.
+      if (resolution === 'CONFIRMED_SUCCEEDED') {
+        const definition = JSON.parse(process.definition_json) as WorkflowDefinition;
+        const step = this.stepFor(definition, task.step_id);
+        const candidateOutput = input.output ?? {};
+        const pin = capabilityPinFor(process, task.step_id);
+        const failures = task.capability_key
+          ? this.capabilities.validateSchema(pin?.contract.outputSchema ?? {}, candidateOutput)
+          : this.contracts.validate(
+              isCapabilityStep(step) ? '' : step.outputSchema,
+              candidateOutput,
+            );
+        if (failures.length > 0) {
+          throw contractError(
+            'CONTRACT_VIOLATION',
+            `output violates ${pin?.ref ?? (isCapabilityStep(step) ? task.step_id : step.outputSchema)}`,
+            { failures },
+          );
+        }
+        if (step.next !== null) {
+          const nextStep = this.stepFor(definition, step.next);
+          if (isCapabilityStep(nextStep)) {
+            const outputs = this.loadSucceededStepOutputs(process.id);
+            outputs.set(step.id, candidateOutput);
+            this.buildBoundInput(process, definition, nextStep, outputs);
+          }
+        }
       }
 
       const resolutionPayload = {
@@ -2464,6 +2559,36 @@ export class WorkflowRuntime {
           'RECONCILIATION_CONFLICT',
           'Reconciliation item was resolved concurrently',
         );
+      }
+
+      // Atomically settle the paired USAGE_UNKNOWN item for the same task attempt.
+      if (row.kind === 'OUTCOME_UNKNOWN') {
+        const pairedPayload = {
+          resolution,
+          linkedItemId: row.item_id,
+          autoSettled: true,
+          reason: input.reason ?? null,
+          idempotencyKey: input.idempotencyKey ?? null,
+        };
+        this.db
+          .prepare(
+            `UPDATE reconciliation_items
+             SET status = 'RESOLVED', resolution_json = ?, resolved_at = ?,
+                 resolved_by = ?, updated_at = ?
+             WHERE environment = ? AND tenant_id = ? AND app_id = ?
+               AND task_id = ? AND attempt = ? AND kind = 'USAGE_UNKNOWN' AND status = 'OPEN'`,
+          )
+          .run(
+            stableJson(pairedPayload),
+            at,
+            context.userId ?? null,
+            at,
+            this.environment,
+            context.tenantId,
+            context.appId,
+            row.task_id,
+            row.attempt,
+          );
       }
 
       if (resolution === 'CONFIRMED_SUCCEEDED') {

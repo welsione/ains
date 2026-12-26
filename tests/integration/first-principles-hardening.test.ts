@@ -1,3 +1,5 @@
+import path from 'node:path';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildRootApp } from '../../apps/server/src/app.js';
@@ -1029,5 +1031,241 @@ test('Pillar E: non-production error boundary hides internal details while HttpE
       code: 'BAD_REQUEST_TEST',
       msg: 'bad request test message',
     });
+  }
+});
+
+test('Regression 1: CONFIRMED_SUCCEEDED with invalid output returns 422 with zero DB mutations and allows valid replay', async (t) => {
+  let nowMs = Date.parse('2026-12-24T04:00:00.000Z');
+  const clock = { advance(ms: number) { nowMs += ms; } };
+  const root = await openRoot(t, {
+    authSecret: 'regression-1-secret',
+    now: () => new Date(nowMs),
+  });
+  const pending = await createPendingExternalWrite(root, clock, 'REG-INVALID-OUTPUT-1');
+
+  // Replay with invalid output (missing required fields for agent.analyze@1 outputSchema).
+  const invalid = await root.app.inject({
+    method: 'POST',
+    url: `/api/v2/reconciliation/${encodeURIComponent(pending.outcomeItem.item_id)}/resolve`,
+    headers: operatorHeaders(root),
+    payload: {
+      resolution: 'CONFIRMED_SUCCEEDED',
+      output: { summary: 12345 },
+      reason: 'bad operator payload',
+    },
+  });
+  assert.equal(invalid.statusCode, 422, invalid.body);
+  assert.equal(invalid.json().code, 'CONTRACT_VIOLATION');
+
+  // Verify ZERO DB state changes: process remains PENDING_RECONCILIATION, both items stay OPEN, task stays TIMED_OUT.
+  assert.equal(root.runtime.getProcessRecord(pending.processId, SCOPE).state, 'PENDING_RECONCILIATION');
+  const itemsAfterInvalid = (root.db
+    .prepare('SELECT kind, status FROM reconciliation_items WHERE task_id = ? ORDER BY kind')
+    .all(pending.analyzeTaskId) as Array<{ kind: string; status: string }>).map((row) => ({ kind: row.kind, status: row.status }));
+  assert.deepEqual(itemsAfterInvalid, [
+    { kind: 'OUTCOME_UNKNOWN', status: 'OPEN' },
+    { kind: 'USAGE_UNKNOWN', status: 'OPEN' },
+  ]);
+  const taskAfterInvalid = root.db
+    .prepare('SELECT state FROM tasks WHERE id = ?')
+    .get(pending.analyzeTaskId) as { state: string };
+  assert.equal(taskAfterInvalid.state, 'TIMED_OUT');
+
+  // Subsequent replay with valid output succeeds and completes the workflow.
+  const valid = await root.app.inject({
+    method: 'POST',
+    url: `/api/v2/reconciliation/${encodeURIComponent(pending.outcomeItem.item_id)}/resolve`,
+    headers: operatorHeaders(root),
+    payload: {
+      resolution: 'CONFIRMED_SUCCEEDED',
+      output: {
+        analysisRef: 'object://demo-analysis/reg1.json',
+        summary: 'replayed valid output',
+        score: 91,
+      },
+      reason: 'corrected operator payload',
+    },
+  });
+  assert.equal(valid.statusCode, 200, valid.body);
+  assert.equal(valid.json().data.item.status, 'RESOLVED');
+  assert.equal(valid.json().data.process.state, 'RUNNING');
+
+  const savePoll = await poll(root, pending.sessionId, 'reg1-save', ['business.persist@1']);
+  assert.equal(savePoll.statusCode, 200, savePoll.body);
+  const saveTask = savePoll.json().data.task;
+  assert.ok(saveTask);
+  const saveReport = await reportSuccess(root, pending.sessionId, saveTask, 'business.persist@1', {
+    recordId: 'rec-reg1',
+    persistedAt: new Date(nowMs).toISOString(),
+  });
+  assert.equal(saveReport.statusCode, 200, saveReport.body);
+  assert.equal(root.runtime.getProcessRecord(pending.processId, SCOPE).state, 'COMPLETED');
+});
+
+test('Regression 2: OUTCOME_UNKNOWN auto-settles USAGE_UNKNOWN and USAGE_UNKNOWN forbids RETRY or workflow takeover', async (t) => {
+  let nowMs = Date.parse('2026-12-24T05:00:00.000Z');
+  const clock = { advance(ms: number) { nowMs += ms; } };
+  const root = await openRoot(t, {
+    authSecret: 'regression-2-secret',
+    now: () => new Date(nowMs),
+  });
+
+  // Part A: Resolving OUTCOME_UNKNOWN automatically settles paired USAGE_UNKNOWN in the same transaction.
+  const pendingA = await createPendingExternalWrite(root, clock, 'REG-PAIR-AUTO-1');
+  const resolvedOutcome = await root.app.inject({
+    method: 'POST',
+    url: `/api/v2/reconciliation/${encodeURIComponent(pendingA.outcomeItem.item_id)}/resolve`,
+    headers: operatorHeaders(root),
+    payload: { resolution: 'CONFIRMED_FAILED', reason: 'upstream rejected' },
+  });
+  assert.equal(resolvedOutcome.statusCode, 200, resolvedOutcome.body);
+  const usageRowA = root.db
+    .prepare('SELECT status, resolution_json FROM reconciliation_items WHERE item_id = ?')
+    .get(pendingA.usageItem.item_id) as { status: string; resolution_json: string };
+  assert.equal(usageRowA.status, 'RESOLVED');
+  const usageResolutionA = JSON.parse(usageRowA.resolution_json) as Record<string, unknown>;
+  assert.equal(usageResolutionA.resolution, 'CONFIRMED_FAILED');
+  assert.equal(usageResolutionA.linkedItemId, pendingA.outcomeItem.item_id);
+  assert.equal(usageResolutionA.autoSettled, true);
+
+  // Replaying the same resolution on the auto-settled USAGE_UNKNOWN item is idempotent (200), not 409.
+  const replayUsageA = await root.app.inject({
+    method: 'POST',
+    url: `/api/v2/reconciliation/${encodeURIComponent(pendingA.usageItem.item_id)}/resolve`,
+    headers: operatorHeaders(root),
+    payload: { resolution: 'CONFIRMED_FAILED', reason: 'upstream rejected' },
+  });
+  assert.equal(replayUsageA.statusCode, 200, replayUsageA.body);
+  assert.equal(replayUsageA.json().data.idempotent, true);
+
+  // Part B: Direct RETRY on USAGE_UNKNOWN is forbidden (400) and cannot enqueue a 2nd attempt or brick OUTCOME_UNKNOWN.
+  const rootB = await openRoot(t, { authSecret: 'regression-2b-secret', now: () => new Date(nowMs) });
+  const pendingB = await createPendingExternalWrite(rootB, clock, 'REG-USAGE-GUARD-1');
+  const retryUsage = await rootB.app.inject({
+    method: 'POST',
+    url: `/api/v2/reconciliation/${encodeURIComponent(pendingB.usageItem.item_id)}/resolve`,
+    headers: operatorHeaders(rootB),
+    payload: { resolution: 'RETRY', reason: 'should be rejected' },
+  });
+  assert.equal(retryUsage.statusCode, 400, retryUsage.body);
+  assert.equal(retryUsage.json().code, 'USAGE_RECONCILIATION_RETRY_FORBIDDEN');
+  const attemptsAfterRetry = rootB.db
+    .prepare(`SELECT COUNT(*) AS count FROM tasks WHERE process_id = ? AND step_id = 'analyze'`)
+    .get(pendingB.processId) as { count: number };
+  assert.equal(attemptsAfterRetry.count, 1);
+  assert.equal(rootB.runtime.getProcessRecord(pendingB.processId, SCOPE).state, 'PENDING_RECONCILIATION');
+
+  // Usage-only settlement on USAGE_UNKNOWN leaves OUTCOME_UNKNOWN OPEN and process PENDING_RECONCILIATION.
+  const settleUsage = await rootB.app.inject({
+    method: 'POST',
+    url: `/api/v2/reconciliation/${encodeURIComponent(pendingB.usageItem.item_id)}/resolve`,
+    headers: operatorHeaders(rootB),
+    payload: { resolution: 'CONFIRMED_FAILED', reason: 'zero usage confirmed' },
+  });
+  assert.equal(settleUsage.statusCode, 200, settleUsage.body);
+  assert.equal(rootB.runtime.getProcessRecord(pendingB.processId, SCOPE).state, 'PENDING_RECONCILIATION');
+  const outcomeRowB = rootB.db
+    .prepare('SELECT status FROM reconciliation_items WHERE item_id = ?')
+    .get(pendingB.outcomeItem.item_id) as { status: string };
+  assert.equal(outcomeRowB.status, 'OPEN');
+});
+
+test('Regression 3: /config.js token is user-only with finite exp and OperationsPage has no x-user-id dependency', async (t) => {
+  const secret = 'regression-3-secret';
+  const nowSec = Math.floor(Date.now() / 1000);
+  const root = await openRoot(t, {
+    authSecret: secret,
+    webAuthToken: createAuthTokenService({ secret }).issue({
+      sub: 'local-user',
+      tenantId: SCOPE.tenantId,
+      appId: SCOPE.appId,
+      roles: ['user'],
+      exp: nowSec + 12 * 60 * 60,
+    }),
+  });
+
+  const configRes = await root.app.inject({ method: 'GET', url: '/config.js' });
+  assert.equal(configRes.statusCode, 200, configRes.body);
+  const match = configRes.body.match(/"authToken":"(ains1\.[^"]+)"/);
+  assert.ok(match, `expected authToken in /config.js: ${configRes.body}`);
+  const token = match[1];
+  const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')) as {
+    roles: string[];
+    exp?: number;
+    iat: number;
+  };
+  assert.deepEqual(claims.roles, ['user']);
+  assert.equal(claims.roles.includes('operator'), false);
+  assert.equal(typeof claims.exp, 'number');
+  assert.ok((claims.exp as number) > claims.iat);
+
+  // Operator endpoint rejects the /config.js user token with 403 and accepts a real operator Bearer token.
+  const previewAsUser = await root.app.inject({
+    method: 'POST',
+    url: '/api/v2/changes/preview',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { action: 'pause', targetType: 'capability', targetId: 'agent.analyze@1' },
+  });
+  assert.equal(previewAsUser.statusCode, 403, previewAsUser.body);
+
+  const previewAsOperator = await root.app.inject({
+    method: 'POST',
+    url: '/api/v2/changes/preview',
+    headers: operatorHeaders(root),
+    payload: { action: 'pause', targetType: 'capability', targetId: 'agent.analyze@1' },
+  });
+  assert.equal(previewAsOperator.statusCode, 200, previewAsOperator.body);
+
+  // Static verification: OperationsPage.tsx no longer uses x-user-id and server main mints exp.
+  const opsSrc = fs.readFileSync(path.resolve('modules/governance/frontend/pages/OperationsPage.tsx'), 'utf8');
+  assert.equal(opsSrc.includes('x-user-id'), false);
+  assert.equal(opsSrc.includes('Bearer '), true);
+  const serverMainSrc = fs.readFileSync(path.resolve('apps/server/src/main.ts'), 'utf8');
+  assert.equal(serverMainSrc.includes('exp:'), true);
+});
+
+test('Regression 4: AINS_WORKER_TOKEN works without AINS_AUTH_SECRET and Vite proxies /config.js', async (t) => {
+  const root = await openRoot(t, { authSecret: 'regression-4-secret' });
+  const scopedWorkerToken = root.auth.issue({
+    sub: 'scoped-worker',
+    principalId: 'scoped-worker',
+    tenantId: SCOPE.tenantId,
+    appId: SCOPE.appId,
+    roles: ['worker'],
+    releases: ['local-build'],
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  });
+  const binding = {
+    ref: 'crawler.fetch@1',
+    digestFormat: 'execution-v2',
+    contractDigest: executionContractDigest(root.capabilities.getByRef('crawler.fetch@1')),
+  };
+  const registerRes = await root.app.inject({
+    method: 'POST',
+    url: '/api/v2/worker-sessions',
+    headers: { authorization: `Bearer ${scopedWorkerToken}` },
+    payload: {
+      instanceId: 'scoped-worker-1',
+      bootId: 'boot-scoped-1',
+      releaseId: 'local-build',
+      maxConcurrency: 1,
+      bindings: [binding],
+    },
+  });
+  assert.equal(registerRes.statusCode, 200, registerRes.body);
+
+  // Verify worker entry supports AINS_WORKER_TOKEN without AINS_AUTH_SECRET, dev launcher strips AINS_AUTH_SECRET from worker, and Vite proxies /config.js.
+  for (const workerFile of ['apps/worker/src/main.ts', 'templates/application/apps/worker/src/main.ts']) {
+    const src = fs.readFileSync(path.resolve(workerFile), 'utf8');
+    assert.equal(src.includes('AINS_WORKER_TOKEN'), true, workerFile);
+  }
+  for (const devFile of ['scripts/dev.mjs', 'templates/application/scripts/dev.mjs']) {
+    const src = fs.readFileSync(path.resolve(devFile), 'utf8');
+    assert.equal(src.includes('AINS_WORKER_TOKEN'), true, devFile);
+    assert.equal(src.includes('delete workerEnv.AINS_AUTH_SECRET'), true, devFile);
+  }
+  for (const viteFile of ['apps/web/vite.config.ts', 'templates/application/apps/web/vite.config.ts']) {
+    const src = fs.readFileSync(path.resolve(viteFile), 'utf8');
+    assert.equal(src.includes("'/config.js'"), true, viteFile);
   }
 });
