@@ -14,26 +14,41 @@ import {
   type WorkflowContext,
   type WorkflowDefinition,
 } from '../backend/public.js';
-import type {
-  AnalyzeCompleted,
-  PersistResult,
-  ScrapeCompleted,
-  WorkflowInput,
-} from '../../../.ains/generated/modules/orders/contracts/index.js';
+interface WorkflowInput {
+  orderId: string;
+  sourceUrl: string;
+}
+interface ScrapeCompleted {
+  orderId: string;
+  sourceUrl: string;
+  contentRef: string;
+  contentHash: string;
+  bytes: number;
+}
+interface AnalyzeCompleted {
+  orderId: string;
+  contentRef: string;
+  analysisRef: string;
+  summary: string;
+  score: number;
+}
+interface PersistResult {
+  orderId: string;
+  analysisRef: string;
+  recordId: string;
+  persistedAt: string;
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
+const fixtureRoot = path.join(repoRoot, 'tests/fixtures/orchestration-workflow');
 const schemaDirs = [
   path.join(repoRoot, 'foundation/runtime/contracts/schemas'),
   path.join(repoRoot, 'modules/orchestration/contracts/schemas'),
   path.join(repoRoot, 'modules/governance/contracts/schemas'),
-  path.join(repoRoot, 'examples/order-analysis/modules/orders/contracts/schemas'),
-  path.join(repoRoot, 'examples/order-analysis/modules/profile/contracts/schemas'),
-].filter((dir) => fs.existsSync(dir));
-const capabilitiesDir = path.join(
-  repoRoot,
-  'examples/order-analysis/modules/orders/contracts/capabilities',
-);
+  path.join(fixtureRoot, 'schemas'),
+];
+const capabilitiesDir = path.join(fixtureRoot, 'capabilities');
 
 const ctx: WorkflowContext = { tenantId: 'tenant-a', appId: 'app-a', userId: 'tester' };
 

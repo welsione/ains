@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://demo.local/schemas/scrape-completed.json",
+  "title": "ScrapeCompleted",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "sourceUrl", "contentRef", "contentHash", "bytes"],
+  "properties": {
+    "orderId": { "type": "string", "minLength": 1 },
+    "sourceUrl": { "type": "string", "format": "uri" },
+    "contentRef": { "type": "string", "minLength": 1 },
+    "contentHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "bytes": { "type": "integer", "minimum": 0 }
+  }
+}

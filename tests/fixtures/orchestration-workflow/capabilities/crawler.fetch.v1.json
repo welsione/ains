@@ -1,0 +1,56 @@
+{
+  "key": "crawler.fetch",
+  "version": 1,
+  "title": "抓取网页内容",
+  "description": "抓取给定地址的页面，将原始内容写入受控对象存储并只返回内容引用。该能力不需要知道订单等下游业务字段。",
+  "owner": "crawler-service",
+  "status": "ACTIVE",
+  "permissions": ["content:write"],
+  "effects": {
+    "kind": "READ_ONLY",
+    "idempotency": "同一 operationId 重放覆盖自己的内容对象，不产生业务记录"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["sourceUrl"],
+    "properties": {
+      "sourceUrl": { "type": "string", "format": "uri", "description": "要抓取的网页地址" }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["contentRef"],
+    "properties": {
+      "contentRef": { "type": "string", "minLength": 1, "description": "原始内容的受控对象引用" }
+    }
+  },
+  "errors": [
+    {
+      "code": "SOURCE_UNAVAILABLE",
+      "message": "抓取源暂时不可用",
+      "retryable": true,
+      "description": "网络或上游站点的暂时性失败，可重试"
+    },
+    {
+      "code": "INVALID_SOURCE_URL",
+      "message": "抓取地址不可访问",
+      "retryable": false,
+      "description": "地址本身不合法或无访问权限，不自动重试"
+    }
+  ],
+  "examples": {
+    "input": { "sourceUrl": "https://example.com/orders/1001" },
+    "output": { "contentRef": "object://demo-content/p/op/content.html" },
+    "failure": {
+      "code": "SOURCE_UNAVAILABLE",
+      "message": "抓取源暂时不可用",
+      "retryable": true
+    }
+  },
+  "runtime": {
+    "implementationVersion": "crawler-1.0.0",
+    "configVersion": "fetch-demo-v1"
+  }
+}
