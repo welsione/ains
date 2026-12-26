@@ -147,7 +147,7 @@
 
 ## 六、AINS 与普通工程受控 A/B 盲测（RD2 后续实验）
 
-2026-12-25 · 基线 `main` `95b6af6`（与第五节同一基线）。原始数据：[ab-bench-2026-12-25.json](ab-bench-2026-12-25.json)；图表：`docs/artifacts/ab-bench-scorecard.svg`（README 使用的对照计分卡）、`docs/artifacts/ab-bench-elapsed.svg`、`docs/artifacts/ab-bench-cost.svg`（均由 `node scripts/ab-bench-charts.mjs` 生成）。
+2026-12-25 · 基线 `main` `95b6af6`（与第五节同一基线）。原始数据：[ab-bench-2026-12-25.json](ab-bench-2026-12-25.json)；图表：`docs/artifacts/ab-bench-scorecard.svg`、`docs/artifacts/ab-bench-elapsed.svg`、`docs/artifacts/ab-bench-cost.svg`（注意：仓库当前提交的三张 SVG 已更新为第七节 v2 复测数据；如需重绘本节 v1 图表，可运行 `node scripts/ab-bench-charts.mjs docs/ai/ab-bench-2026-12-25.json`）。
 
 ![AINS 与普通工程对照计分卡](../artifacts/ab-bench-scorecard.svg)
 
@@ -218,3 +218,91 @@
 5. **首轮基准作废与重跑**：首轮基准在 Orca 临时目录 `/tmp/oacp-501/.../run-I9F7nH` 运行，会话轮转时该目录被清理，在途工作区与未评判证据丢失；其中 2 个 worker 自行从会话上下文恢复源码并重建依赖，其结果不采用。本节 18 组数据全部来自持久目录 `/Volumes/Data/orca-ab-bench/ab-20261225` 的从头重跑，旧批次状态仅归档于本机 `ab-bench-state.batch1-aborted.json`（未纳入仓库）。
 6. **判定口径**：18 次判定使用同一版判定脚本，判定过程未修改被测应用、未重跑 worker；判定脚本、18 份 `judge-report.json` 与 48 张截图保存在本机，未纳入仓库。
 7. **实验边界**：每臂 n=9，覆盖标准单表记录模块、保存前业务规则与多模块协同；使用合成数据、临时 SQLite 与单一 Chromium 浏览器；耗时含最长约 8 秒的轮询误差与 4 路并发负载；不代表复杂主从表、存量数据迁移、自定义页面或生产鉴权场景。
+
+## 七、优化后受控 A/B 复测（v2，基线 `702c5f5`）
+
+2026-12-25 · 基线 `main` `702c5f5`（在 `95b6af6` 上完成数值输入与范围校验修复、AMIS 按需打包解耦、并行类型检查与单次契约/构建提速、`assertRecordInvariants` 测试辅助、以及内置 `AGENTS.md` 与 `ains-dev` / `ains-scaffold` Skills 后复测）。原始数据：[ab-bench-2026-12-25-v2.json](ab-bench-2026-12-25-v2.json)；图表：`docs/artifacts/ab-bench-scorecard.svg`（README 使用的对照计分卡）、`docs/artifacts/ab-bench-elapsed.svg`、`docs/artifacts/ab-bench-cost.svg`（均由 `node scripts/ab-bench-charts.mjs` 生成）。
+
+![AINS 与普通工程对照计分卡](../artifacts/ab-bench-scorecard.svg)
+
+![会话耗时对比](../artifacts/ab-bench-elapsed.svg)
+
+![流程开销与变更规模](../artifacts/ab-bench-cost.svg)
+
+### 实验设置
+
+| 项目 | 值 |
+|---|---|
+| 目标模型与运行器 | DeepSeek V4.1 Flash（`magpie/opencode-go/deepseek-v4.1-flash`，`pi` worker） |
+| 对照臂 | `ains`：`702c5f5` 的 `create:app --no-examples` 应用（含内置 `AGENTS.md` 与 `ains-dev` Skill）；`plain`：普通 React + Fastify + SQLite 工程 |
+| 题目与轮次 | 与第六节完全相同的 3 道盲测题 × 3 轮 × 2 臂 = 18 次独立会话（无参考实现，过程人工介入 0 分钟） |
+| 并发与预算 | 4 路并发；`timeout-ms: 900000`（15 分钟） |
+| 应用隔离 | 18 个独立应用目录，位于本机 `/Volumes/Data/orca-ab-bench/ab-20261225-v2/apps/<runId>`（未纳入仓库） |
+| 外部判定 | 与第六节同一版冻结脚本 `judge-ab-blackbox.mjs`（复测前用首轮 6 个样本预检，结果 6/6 完全一致） |
+
+### v1 → v2 演进与两臂汇总
+
+| 指标 | plain v1（n=9） | plain v2（n=9） | ains v1（n=9） | ains v2（n=9） |
+|---|---|---|---|---|
+| 首次整体验收（含 `pnpm verify`） | 9/9 | 9/9 | 9/9 | 8/9\* |
+| 黑盒功能验收（API + Chrome） | 9/9 | 9/9 | 9/9 | 9/9 |
+| 判定检查项 | 153/153 | 153/153 | 153/153 | 152/153\* |
+| 越界文件 / 人工介入 | 0 / 0 分钟 | 0 / 0 分钟 | 0 / 0 分钟 | 0 / 0 分钟 |
+| 模型中位耗时（最小–最大） | 199s（136–409s） | 176s（138–454s） | 408s（237–604s） | 229s（172–414s） |
+| 其中 T3 新增模块中位耗时 | 264s | 348s | 529s | 229s |
+| `pnpm verify` 中位耗时 | — | 2.51s（2.08–5.85s） | — | 6.68s（5.58–21.06s） |
+| 外部判定中位耗时（最小–最大） | 3.7s（3.2–7.7s） | 4.1s（3.4–7.8s） | 15.2s（13.4–18.2s） | 8.2s（7.1–22.6s） |
+| 改动文件数 均值（最小–最大） | 6.2（3–12） | 6.3（3–13） | 7.3（3–14） | 5.9（3–11） |
+| 总 diff 行数 中位数（最小–最大） | 362（251–1625） | 473（261–1609） | 404（297–1416） | 372（187–575） |
+| 纯业务代码改动 中位（累计 / 范围） | — | 101（2817 / 55–915） | — | 38（330 / 13–61） |
+| 分叉标准 UI 页面次数 | — | 0/9 | 3/9 | 0/9 |
+| 重复手写 E2E 测试次数（累计行） | — | 3/9（813 行） | 4/9 | 0/9（0 行） |
+
+> \* `ains-t1-r3` 严格首判因内置 `tests/e2e/record-check.mjs:1011` 并发抢焦超时导致 16/17；未改任何应用源码的独立复判为 **17/17 通过**（`verifyMs: 5.86s`、`judgeMs: 7.4s`）。该并发抖动已在后续改动中根因定位并修复（见下）。
+
+### 分任务中位数（v2）
+
+| 题组 | plain 通过 | plain 耗时 | plain 总 diff | plain 业务代码 | ains 通过 | ains 耗时 | ains 总 diff | ains 业务代码 |
+|---|---|---|---|---|---|---|---|---|
+| T1 | 3/3 | 150s | 288 | 101 | 2/3（黑盒 3/3） | 218s | 205 | 13 |
+| T2 | 3/3 | 148s | 338 | 86 | 3/3 | 245s | 372 | 38 |
+| T3 | 3/3 | 348s | 1513 | 888 | 3/3 | 229s | 573 | 61 |
+
+### 18 次独立运行明细（v2）
+
+| 运行 | Task / Dispatch | 模型耗时 | `verify` | 判定耗时 | 判定检查 | 改动文件 | 总 diff | 业务代码 | 越界 | 结论 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `plain-t1-r1` | `task_1e4319e93c92` / `ctx_cce231cdd2df` | 138s | 2.22s | 3.7s | 17/17 | 4 | 288 | 101 | 0 | 通过 |
+| `ains-t1-r1` | `task_924658f75738` / `ctx_cf51aadf7522` | 255s | 6.40s | 8.0s | 17/17 | 3 | 205 | 13 | 0 | 通过 |
+| `plain-t2-r1` | `task_c35fe7976d8a` / `ctx_b74b64a3ab5e` | 145s | 2.24s | 3.8s | 14/14 | 3 | 338 | 86 | 0 | 通过 |
+| `ains-t2-r1` | `task_2c8fdd1572e2` / `ctx_eca455e08921` | 191s | 6.22s | 7.8s | 14/14 | 3 | 352 | 38 | 0 | 通过 |
+| `plain-t3-r1` | `task_3fe694a4ebc1` / `ctx_7195f633e39f` | 454s | 4.60s | 6.6s | 20/20 | 13 | 1513 | 888 | 0 | 通过 |
+| `ains-t3-r1` | `task_727002580adb` / `ctx_6c6609c122ff` | 414s | 7.08s | 9.5s | 20/20 | 11 | 575 | 61 | 0 | 通过 |
+| `plain-t1-r2` | `task_95f2f2c294c0` / `ctx_f7039c422404` | 234s | 2.24s | 3.6s | 17/17 | 4 | 473 | 131 | 0 | 通过 |
+| `ains-t1-r2` | `task_689d2e56656c` / `ctx_c575f5072a16` | 172s | 5.78s | 7.3s | 17/17 | 4 | 222 | 13 | 0 | 通过 |
+| `plain-t2-r2` | `task_f343df1afa6f` / `ctx_350c97ab63b2` | 176s | 2.51s | 4.1s | 14/14 | 4 | 488 | 89 | 0 | 通过 |
+| `ains-t2-r2` | `task_11e3d3a089a0` / `ctx_4ea2af09b71c` | 245s | 6.68s | 8.2s | 14/14 | 3 | 372 | 29 | 0 | 通过 |
+| `plain-t3-r2` | `task_222453fabb4b` / `ctx_b883adb1ac34` | 348s | 5.85s | 7.8s | 20/20 | 12 | 1609 | 915 | 0 | 通过 |
+| `ains-t3-r2` | `task_b71e59c6d19e` / `ctx_d230a4aed379` | 196s | 7.40s | 9.7s | 20/20 | 11 | 502 | 61 | 0 | 通过 |
+| `plain-t1-r3` | `task_59fac49ecf69` / `ctx_69cce905af5c` | 150s | 2.56s | 4.1s | 17/17 | 4 | 264 | 76 | 0 | 通过 |
+| `ains-t1-r3` | `task_749d2983aaf7` / `ctx_0bad9fbe246f` | 218s | 21.06s | 22.6s | 16/17 | 4 | 187 | 13 | 0 | 首次失败（16/17，E2E 抖动；未改源码复判 17/17） |
+| `plain-t2-r3` | `task_5f591886d5c1` / `ctx_d74601936510` | 148s | 2.08s | 3.4s | 14/14 | 3 | 261 | 55 | 0 | 通过 |
+| `ains-t2-r3` | `task_0f5cc83abdcd` / `ctx_3e67773b2258` | 339s | 5.58s | 7.1s | 14/14 | 3 | 482 | 41 | 0 | 通过 |
+| `plain-t3-r3` | `task_223f89d430fe` / `ctx_2bfb00b5e096` | 280s | 4.45s | 6.5s | 20/20 | 10 | 992 | 476 | 0 | 通过 |
+| `ains-t3-r3` | `task_a13243608ee2` / `ctx_f4810f719daf` | 229s | 6.77s | 8.8s | 20/20 | 11 | 573 | 61 | 0 | 通过 |
+
+### `record-check.mjs:1011` 并发抖动根因修复与压测
+
+- **现象与复现**：复测期间 `ains-t1-r3`（worker 内及严格首判）均遇到 `清空搜索恢复空列表 未收到预期请求 GET /api/records/customer?q=""`（15s 超时）。6 路并发压测（`task-407`）首轮即捕获现场：`input[name="q"]` 仍残留旧查询词 `"uy3utmyl0"`，点击「查询」后发出的是 `GET ?page=1&q=uy3utmyl0`。
+- **根因**：删除记录后 `foundation/runtime/web/RecordsPage.tsx` 调用 `dialog.current?.close()`，原生 `close` 事件异步触发 `onClose={restoreFocus}`；在并发负载下该回调可能在 Playwright 执行 `searchInput.fill('')` 中途把焦点抢回「新增」按钮，导致搜索框未被清空。
+- **修复**：
+  1. `foundation/runtime/web/RecordsPage.tsx`：新增 `openerRef` 并收紧 `restoreFocus()`，仅当 `document.activeElement` 为空、`document.body`/`documentElement`、仍在 `dialog` 内或仍停留在 `opener`/`trigger` 时才恢复焦点；若焦点已主动移至外部控件（如搜索框），直接返回不抢焦。
+  2. `templates/application/tests/e2e/record-check.mjs`：将 `Ajv` 实例移入 `loadStandardModels()` 使其可重入；为 `runAndWaitGet` 附加超时期间收到的 `GET q` 列表以利排障；新增 `setSearchInput` 校验赋值并仅在不匹配时重试兜底。
+- **回归与压测**：基于重建后的 `dist/local-kit` 新建含 `customer`（`city`/`creditScore`）与 `contacts`（`score`）的隔离应用，`rd2-records-ux.mjs`（50 项检查，含 Esc/取消/保存/删除/冲突恢复全部焦点归位）与 `rd2-numeric.mjs`（30 项检查）全部通过；随后执行 **6 路并发 × 4 轮 = 24 次**独立进程 `run-ui.mjs` 压测，结果 **24/24 通过、0 失败、0 次 `setSearchInput` 重试**（总耗时 15.5s）。
+
+### 观察与边界
+
+1. **优化前后改善明显**：相比 v1，AINS 模型中位耗时从 408s 降至 229s（降 43.9%），外部判定中位耗时从 15.2s 降至 8.2s（降 45.9%）；复制分叉标准 UI 页面从 3/9 降至 0/9，重复手写 E2E 测试从 4/9 降至 0/9。
+2. **优势集中在业务代码精简与新增模块**：纯业务代码改动中位数 38 vs 101 行（9 次累计 330 vs 2,817 行，少 8.5 倍）；新增完整模块 `contacts` 并扩展 `customer`（T3）时，AINS 中位耗时 229s vs 348s（快 1.52 倍）、总 diff 573 vs 1,513 行（少 2.64 倍）。
+3. **单模块小改与判定耗时仍偏慢**：T1（218s vs 150s）、T2（245s vs 148s）与总中位耗时（229s vs 176s，1.30 倍）仍高于 plain，外部判定中位耗时 8.2s vs 4.1s（2.00 倍，其中 `pnpm verify` 6.68s vs 2.51s，含契约校验与内置真实浏览器验收）。
+4. **实验边界**：与第六节一致，`plain` 起始工程已预置记录模块、租户/应用隔离、乐观锁与 422 校验；每臂 n=9，覆盖标准单表记录模块、保存前业务规则与新增模块，使用合成数据、临时 SQLite 与单一 Chromium 浏览器，耗时含最长约 8 秒轮询误差与 4 路并发负载。

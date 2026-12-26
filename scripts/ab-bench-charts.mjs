@@ -4,7 +4,7 @@
 // 用法：
 //   node scripts/ab-bench-charts.mjs [数据 JSON] [输出目录]
 //
-// 默认读取 docs/ai/ab-bench-2026-12-25.json，写入 docs/artifacts/：
+// 默认读取 docs/ai/ab-bench-2026-12-25-v2.json，写入 docs/artifacts/：
 //   ab-bench-scorecard.svg 结论先行的对照计分卡（README 使用：谁更好、好多少）
 //   ab-bench-elapsed.svg  会话耗时对比（每次独立会话一根柱）
 //   ab-bench-cost.svg     外部判定耗时与变更规模（中位数 + 最小–最大范围）
@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dataPath = path.resolve(process.argv[2] ?? path.join(repoRoot, 'docs/ai/ab-bench-2026-12-25.json'));
+const dataPath = path.resolve(process.argv[2] ?? path.join(repoRoot, 'docs/ai/ab-bench-2026-12-25-v2.json'));
 const outDir = path.resolve(process.argv[3] ?? path.join(repoRoot, 'docs/artifacts'));
 const data = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
 
@@ -96,27 +96,41 @@ const TONE = {
 
 function aggregate(arm) {
   const runs = data.runs.filter((run) => run.arm === arm);
+  const t3Runs = runs.filter((run) => run.taskKind === 'T3');
   const sum = (selector) => runs.reduce((total, run) => total + selector(run), 0);
+  const hasCategories = runs.every((run) => run.categories && typeof run.categories.prod === 'number');
   return {
     n: runs.length,
     passed: runs.filter((run) => run.passed).length,
+    blackboxPassed: runs.filter((run) => run.blackboxPassed !== false && run.passed !== false ? true : Boolean(run.blackboxPassed)).length,
     checksPassed: sum((run) => run.passedChecks),
     checksTotal: sum((run) => run.checks),
     outOfScope: sum((run) => run.outOfScopeFiles),
     elapsedMedian: median(runs.map((run) => run.modelElapsedSec)),
+    t3ElapsedMedian: median(t3Runs.map((run) => run.modelElapsedSec)),
     judgeMedian: median(runs.map((run) => run.judgeDurationMs / 1000)),
     filesMean: mean(runs.map((run) => run.changedFilesCount)),
     diffMedian: median(runs.map((run) => run.diff.total)),
+    hasCategories,
+    prodMedian: hasCategories ? median(runs.map((run) => run.categories.prod)) : null,
+    prodTotal: hasCategories ? sum((run) => run.categories.prod) : null,
   };
 }
 
 const ratioText = (value) => `${value >= 10 ? round(value, 1) : round(value, 2)} 倍`;
 const sec = (value) => `${round(value, 1).toFixed(1)}s`;
+const hasFlakeRecheck = Boolean(data.diagnosticRecheck?.passed);
 
 function verdictOf(row) {
   const p = row.plainValue;
   const a = row.ainsValue;
   if (Math.abs(a - p) < 1e-9) return { text: '持平', tone: 'tie' };
+  if (row.kind === 'count') {
+    const delta = Math.abs(a - p);
+    return a > p
+      ? { text: `AINS 多 ${delta} 次`, tone: 'better' }
+      : { text: `AINS 少 ${delta} 次${row.asterisk ? '*' : ''}`, tone: 'worse' };
+  }
   if (row.kind === 'rate') {
     return a > p
       ? { text: `AINS 高 ${ratioText(a / p)}`, tone: 'better' }
@@ -140,52 +154,49 @@ function scorecardChart() {
   const chipH = 30;
   const plain = aggregate('plain');
   const ains = aggregate('ains');
+  const strictFlakeNote = ains.passed < plain.passed && hasFlakeRecheck;
 
   const rows = [
     {
-      label: '首次验收通过',
-      note: `${plain.n} 次独立会话，越高越好`,
-      kind: 'rate',
-      plainValue: plain.passed / plain.n,
-      ainsValue: ains.passed / ains.n,
+      label: '首次整体验收',
+      note: '含应用 pnpm verify，越高越好',
+      kind: 'count',
+      asterisk: strictFlakeNote,
+      plainValue: plain.passed,
+      ainsValue: ains.passed,
       plainText: `${plain.passed}/${plain.n}`,
       ainsText: `${ains.passed}/${ains.n}`,
     },
     {
-      label: '判定检查项通过',
-      note: '累计检查项，越高越好',
-      kind: 'rate',
-      plainValue: plain.checksPassed / plain.checksTotal,
-      ainsValue: ains.checksPassed / ains.checksTotal,
-      plainText: `${plain.checksPassed}/${plain.checksTotal}`,
-      ainsText: `${ains.checksPassed}/${ains.checksTotal}`,
+      label: '黑盒功能验收',
+      note: '外部 API + 真实 Chrome，越界均 0',
+      kind: 'count',
+      plainValue: plain.blackboxPassed,
+      ainsValue: ains.blackboxPassed,
+      plainText: `${plain.blackboxPassed}/${plain.n}`,
+      ainsText: `${ains.blackboxPassed}/${ains.n}`,
     },
+    ...(plain.hasCategories && ains.hasCategories
+      ? [
+          {
+            label: '业务代码改动',
+            note: '纯业务源码中位数，越少越好',
+            kind: 'size',
+            plainValue: plain.prodMedian,
+            ainsValue: ains.prodMedian,
+            plainText: `${fmt(plain.prodMedian)} 行`,
+            ainsText: `${fmt(ains.prodMedian)} 行`,
+          },
+        ]
+      : []),
     {
-      label: '越界文件',
-      note: '改动范围之外的文件，越少越好',
+      label: '总 diff 行数',
+      note: '含测试与脚手架中位数，越少越好',
       kind: 'size',
-      plainValue: plain.outOfScope,
-      ainsValue: ains.outOfScope,
-      plainText: String(plain.outOfScope),
-      ainsText: String(ains.outOfScope),
-    },
-    {
-      label: '会话耗时',
-      note: '中位数，越短越好',
-      kind: 'time',
-      plainValue: plain.elapsedMedian,
-      ainsValue: ains.elapsedMedian,
-      plainText: `${fmt(plain.elapsedMedian)}s`,
-      ainsText: `${fmt(ains.elapsedMedian)}s`,
-    },
-    {
-      label: '外部判定耗时',
-      note: '中位数，越短越好',
-      kind: 'time',
-      plainValue: plain.judgeMedian,
-      ainsValue: ains.judgeMedian,
-      plainText: sec(plain.judgeMedian),
-      ainsText: sec(ains.judgeMedian),
+      plainValue: plain.diffMedian,
+      ainsValue: ains.diffMedian,
+      plainText: `${fmt(plain.diffMedian)} 行`,
+      ainsText: `${fmt(ains.diffMedian)} 行`,
     },
     {
       label: '改动文件数',
@@ -197,35 +208,84 @@ function scorecardChart() {
       ainsText: round(ains.filesMean, 1).toFixed(1),
     },
     {
-      label: 'diff 行数',
-      note: '中位数，越少越好',
-      kind: 'size',
-      plainValue: plain.diffMedian,
-      ainsValue: ains.diffMedian,
-      plainText: fmt(plain.diffMedian),
-      ainsText: fmt(ains.diffMedian),
+      label: '新增模块耗时（T3）',
+      note: '新建 contacts + 扩展客户，越短越好',
+      kind: 'time',
+      plainValue: plain.t3ElapsedMedian,
+      ainsValue: ains.t3ElapsedMedian,
+      plainText: `${fmt(plain.t3ElapsedMedian)}s`,
+      ainsText: `${fmt(ains.t3ElapsedMedian)}s`,
+    },
+    {
+      label: '全部任务耗时',
+      note: 'T1–T3 中位数，越短越好',
+      kind: 'time',
+      plainValue: plain.elapsedMedian,
+      ainsValue: ains.elapsedMedian,
+      plainText: `${fmt(plain.elapsedMedian)}s`,
+      ainsText: `${fmt(ains.elapsedMedian)}s`,
+    },
+    {
+      label: '外部判定耗时',
+      note: '含 pnpm verify，越短越好',
+      kind: 'time',
+      plainValue: plain.judgeMedian,
+      ainsValue: ains.judgeMedian,
+      plainText: sec(plain.judgeMedian),
+      ainsText: sec(ains.judgeMedian),
     },
   ].map((row) => ({ ...row, verdict: verdictOf(row) }));
 
-  const qualityTie = rows.slice(0, 3).every((row) => row.verdict.tone === 'tie');
-  const qualityLine = qualityTie
-    ? `质量持平：两臂各 ${ains.passed}/${ains.n} 首次验收通过，检查项 ${ains.checksPassed}/${ains.checksTotal}，越界文件 ${ains.outOfScope}。`
-    : `质量：AINS ${ains.passed}/${ains.n} 首次验收通过（plain ${plain.passed}/${plain.n}），检查项 ${ains.checksPassed}/${ains.checksTotal}，越界文件 ${ains.outOfScope}。`;
-  const direction = (row) => (row.verdict.tone === 'worse' ? '更慢' : row.verdict.tone === 'better' ? '更快' : '持平');
-  const elapsedRow = rows[3];
-  const judgeRow = rows[4];
-  const costLine =
-    `耗时：AINS 会话耗时是普通工程的 ${ratioText(elapsedRow.ainsValue / elapsedRow.plainValue)}（${direction(elapsedRow)}，` +
-    `中位 ${elapsedRow.ainsText} vs ${elapsedRow.plainText}），外部判定耗时是 ${ratioText(judgeRow.ainsValue / judgeRow.plainValue)}` +
-    `（${direction(judgeRow)}，${judgeRow.ainsText} vs ${judgeRow.plainText}）。`;
+  const findRow = (label) => rows.find((row) => row.label === label);
+  const prodRow = findRow('业务代码改动');
+  const diffRow = findRow('总 diff 行数');
+  const t3Row = findRow('新增模块耗时（T3）');
+  const elapsedRow = findRow('全部任务耗时');
+  const judgeRow = findRow('外部判定耗时');
+
+  const advantageParts = [];
+  if (prodRow && prodRow.ainsValue < prodRow.plainValue) {
+    advantageParts.push(
+      `业务代码少 ${ratioText(prodRow.plainValue / prodRow.ainsValue)}（累计 ${ains.prodTotal} vs ${plain.prodTotal} 行）`,
+    );
+  }
+  if (diffRow && diffRow.ainsValue < diffRow.plainValue) {
+    advantageParts.push(`总 diff 少 ${ratioText(diffRow.plainValue / diffRow.ainsValue)}`);
+  }
+  if (t3Row && t3Row.ainsValue < t3Row.plainValue) {
+    advantageParts.push(`新增模块（T3）快 ${ratioText(t3Row.plainValue / t3Row.ainsValue)}`);
+  }
+  const bbTie = ains.blackboxPassed === plain.blackboxPassed;
+  const qualityLine = advantageParts.length > 0
+    ? `优势：${advantageParts.join('，')}；黑盒功能 ${ains.blackboxPassed}/${ains.n}${bbTie ? ' 持平' : `（plain ${plain.blackboxPassed}/${plain.n}）`}。`
+    : `质量：两臂黑盒功能 ${ains.blackboxPassed}/${ains.n}（plain ${plain.blackboxPassed}/${plain.n}），检查项 ${ains.checksPassed}/${ains.checksTotal}，越界文件 ${ains.outOfScope}。`;
+
+  const costParts = [];
+  if (elapsedRow.ainsValue > elapsedRow.plainValue) {
+    const scopeHint = t3Row && t3Row.ainsValue < t3Row.plainValue ? '简单任务（T1/T2）仍偏慢，' : '';
+    costParts.push(`${scopeHint}总中位耗时慢 ${ratioText(elapsedRow.ainsValue / elapsedRow.plainValue)}`);
+  } else if (elapsedRow.ainsValue < elapsedRow.plainValue) {
+    costParts.push(`总中位耗时快 ${ratioText(elapsedRow.plainValue / elapsedRow.ainsValue)}`);
+  }
+  if (judgeRow.ainsValue > judgeRow.plainValue) {
+    costParts.push(`判定慢 ${ratioText(judgeRow.ainsValue / judgeRow.plainValue)}`);
+  } else if (judgeRow.ainsValue < judgeRow.plainValue) {
+    costParts.push(`判定快 ${ratioText(judgeRow.plainValue / judgeRow.ainsValue)}`);
+  }
+  const strictSuffix = strictFlakeNote
+    ? `首次整体验收 ${ains.passed}/${ains.n}（1 次 E2E 抖动，见注*）`
+    : `首次整体验收 ${ains.passed}/${ains.n}（plain ${plain.passed}/${plain.n}）`;
+  const costLine = `代价：${costParts.join('、')}；${strictSuffix}。`;
 
   const out = [];
   out.push(text(32, 46, 'AINS 与普通工程对照：谁更好，好多少', { size: 20, weight: 700 }));
   out.push(
-    text(32, 72, `${data.model.replace('magpie/opencode-go/', '')} · 每臂 ${plain.n} 次独立会话 · 同一版判定脚本验收`, {
-      size: 13,
-      fill: C.muted,
-    }),
+    text(
+      32,
+      72,
+      `${data.model.replace('magpie/opencode-go/', '')} · 基线 ${data.baseline?.mainHead ?? 'unknown'} · 每臂 ${plain.n} 次独立会话 · 同一版判定脚本`,
+      { size: 13, fill: C.muted },
+    ),
   );
   out.push(legend(838, 46));
   out.push(`<rect x="32" y="92" width="896" height="68" rx="10" fill="#f6f8fb" stroke="${C.border}"/>`);
@@ -264,15 +324,27 @@ function scorecardChart() {
 
   const footerY = rowsTop + rows.length * rowHeight + 28;
   out.push(
-    text(32, footerY, '条形长度只在同一行内可比；右侧标签直接给出方向与倍数（更慢 / 更多表示 AINS 数值更高）。', {
+    text(32, footerY, '条形长度只在同一行内可比；右侧标签直接给出方向与倍数（绿色为 AINS 更优，琥珀色为 plain 更优）。', {
       size: 12,
       fill: C.muted,
     }),
   );
+  let nextY = footerY + 22;
+  if (strictFlakeNote) {
+    out.push(
+      text(
+        32,
+        nextY,
+        `* ains-t1-r3 命中内置 E2E 并发抢焦超时（未改源码复判 ${data.diagnosticRecheck.checks}，判定 ${sec(data.diagnosticRecheck.judgeMs / 1000)}），已根因修复。`,
+        { size: 12, fill: C.muted },
+      ),
+    );
+    nextY += 22;
+  }
   out.push(
     text(
       32,
-      footerY + 22,
+      nextY,
       `口径：每臂 n=${plain.n}，3 类任务 × 3 轮；合成数据、临时 SQLite、单一 Chromium；耗时含最长约 8 秒轮询误差与 4 路并发负载。`,
       { size: 12, fill: C.muted },
     ),
@@ -280,7 +352,7 @@ function scorecardChart() {
 
   return frame(
     W,
-    footerY + 48,
+    nextY + 26,
     'AINS 与普通工程对照计分卡',
     `${qualityLine}${costLine}`,
     out.join('\n'),
@@ -292,8 +364,10 @@ function elapsedChart() {
   const W = 960;
   const H = 464;
   const plot = { left: 64, right: 928, top: 126, bottom: 358 };
-  const yMax = 650;
-  const ticks = [0, 200, 400, 600];
+  const maxElapsed = Math.max(...data.runs.map((run) => run.modelElapsedSec));
+  const yMax = Math.ceil((maxElapsed + 40) / 100) * 100;
+  const ticks = [];
+  for (let tick = 0; tick <= yMax; tick += 100) ticks.push(tick);
   const y = (value) => plot.bottom - (value / yMax) * (plot.bottom - plot.top);
   const panelWidth = (plot.right - plot.left) / TASKS.length;
   const groupWidth = panelWidth / ROUNDS.length;
@@ -306,7 +380,7 @@ function elapsedChart() {
     text(
       32,
       72,
-      `${data.model.replace('magpie/opencode-go/', '')} · 3 类任务 × 3 轮 · 每根柱为一次独立会话（派发 → worker_done 墙钟时间）`,
+      `${data.model.replace('magpie/opencode-go/', '')} · 基线 ${data.baseline?.mainHead ?? 'unknown'} · 3 类任务 × 3 轮 · 每根柱为一次独立会话`,
       { size: 13, fill: C.muted },
     ),
   );
@@ -341,7 +415,7 @@ function elapsedChart() {
           `<rect x="${round(barLeft, 2)}" y="${round(barTop, 2)}" width="${barWidth}" height="${round(plot.bottom - barTop, 2)}" rx="3" fill="${ARM_COLOR[arm]}"/>`,
         );
         out.push(
-          text(barLeft + barWidth / 2, barTop - 6, String(value), {
+          text(barLeft + barWidth / 2, barTop - 6, `${value}${run.passed === false ? '*' : ''}`, {
             size: 11,
             weight: 600,
             anchor: 'middle',
@@ -353,25 +427,20 @@ function elapsedChart() {
     });
   });
 
-  const elapsed = Object.fromEntries(ARMS.map((arm) => [arm, median(data.runs.filter((r) => r.arm === arm).map((r) => r.modelElapsedSec))]));
-  const passed = Object.fromEntries(
-    ARMS.map((arm) => {
-      const runs = data.runs.filter((r) => r.arm === arm);
-      return [arm, `${runs.filter((r) => r.passed).length}/${runs.length}`];
-    }),
-  );
-  const checks = Object.fromEntries(
-    ARMS.map((arm) => {
-      const runs = data.runs.filter((r) => r.arm === arm);
-      return [arm, `${runs.reduce((sum, r) => sum + r.passedChecks, 0)}/${runs.reduce((sum, r) => sum + r.checks, 0)}`];
-    }),
-  );
+  const plainAgg = aggregate('plain');
+  const ainsAgg = aggregate('ains');
+  const t3Summary = ainsAgg.t3ElapsedMedian < plainAgg.t3ElapsedMedian
+    ? `T3 新增模块 AINS 更快（中位 ${fmt(ainsAgg.t3ElapsedMedian)}s vs ${fmt(plainAgg.t3ElapsedMedian)}s，快 ${ratioText(plainAgg.t3ElapsedMedian / ainsAgg.t3ElapsedMedian)}）`
+    : `T3 新增模块中位：AINS ${fmt(ainsAgg.t3ElapsedMedian)}s vs plain ${fmt(plainAgg.t3ElapsedMedian)}s`;
+  const flakeSuffix = ainsAgg.passed < plainAgg.passed && hasFlakeRecheck
+    ? `；* 为内置 E2E 并发抢焦超时（未改源码复判 ${data.diagnosticRecheck.checks}），已修复。`
+    : '。';
 
   out.push(
     text(
       32,
       412,
-      `中位耗时：plain ${fmt(elapsed.plain)}s · AINS ${fmt(elapsed.ains)}s　｜　首次验收通过：plain ${passed.plain} · AINS ${passed.ains}　｜　检查项：plain ${checks.plain} · AINS ${checks.ains}`,
+      `总中位：plain ${fmt(plainAgg.elapsedMedian)}s · AINS ${fmt(ainsAgg.elapsedMedian)}s　｜　首次验收：plain ${plainAgg.passed}/${plainAgg.n} · AINS ${ainsAgg.passed}/${ainsAgg.n}　｜　黑盒功能：plain ${plainAgg.blackboxPassed}/${plainAgg.n} · AINS ${ainsAgg.blackboxPassed}/${ainsAgg.n}`,
       { size: 13, weight: 600 },
     ),
   );
@@ -379,7 +448,7 @@ function elapsedChart() {
     text(
       32,
       436,
-      '两臂功能验收全部通过，AINS 未体现速度优势：会话内含契约生成/校验与内置 API/UI 验收等额外步骤。每臂 n=9，合成数据与临时 SQLite，Chromium 单浏览器。',
+      `${t3Summary}；T1/T2 含契约生成与内置 API/UI 验收${flakeSuffix}`,
       { size: 12, fill: C.muted },
     ),
   );
@@ -388,7 +457,7 @@ function elapsedChart() {
     W,
     H,
     'AINS 与普通工程的会话耗时对比',
-    `3 类任务各 3 轮的会话墙钟耗时；plain 中位 ${fmt(elapsed.plain)} 秒，AINS 中位 ${fmt(elapsed.ains)} 秒，两臂首次验收通过率均为 ${passed.ains}。`,
+    `3 类任务各 3 轮的会话墙钟耗时；plain 中位 ${fmt(plainAgg.elapsedMedian)} 秒，AINS 中位 ${fmt(ainsAgg.elapsedMedian)} 秒，T3 中位 AINS ${fmt(ainsAgg.t3ElapsedMedian)} 秒 vs plain ${fmt(plainAgg.t3ElapsedMedian)} 秒。`,
     out.join('\n'),
   );
 }
@@ -399,23 +468,33 @@ function costChart() {
   const H = 468;
   const rowHeight = 40;
   const rowsTop = 142;
+  const maxJudge = Math.max(...data.runs.map((run) => run.judgeDurationMs / 1000));
+  const judgeMax = Math.max(20, Math.ceil(maxJudge / 5) * 5);
+  const judgeTicks = [];
+  for (let tick = 0; tick <= judgeMax; tick += 5) judgeTicks.push(tick);
+  const maxDiff = Math.max(...data.runs.map((run) => run.diff.total));
+  const diffMax = Math.max(1500, Math.ceil(maxDiff / 300) * 300);
+  const diffStep = diffMax <= 1500 ? 500 : 600;
+  const diffTicks = [];
+  for (let tick = 0; tick <= diffMax; tick += diffStep) diffTicks.push(tick);
+
   const panels = [
     {
       x: 32,
       width: 440,
       title: '外部判定耗时（秒）',
       selector: (run) => run.judgeDurationMs / 1000,
-      xMax: 20,
-      ticks: [0, 5, 10, 15, 20],
-      label: (stat) => `${fmt(round(stat.median, 1))}s（${fmt(round(stat.min, 1))}–${fmt(round(stat.max, 1))}）`,
+      xMax: judgeMax,
+      ticks: judgeTicks,
+      label: (stat) => `${sec(stat.median)}（${round(stat.min, 1).toFixed(1)}–${round(stat.max, 1).toFixed(1)}）`,
     },
     {
       x: 488,
       width: 440,
       title: '变更规模（diff 行数）',
       selector: (run) => run.diff.total,
-      xMax: 1700,
-      ticks: [0, 500, 1000, 1500],
+      xMax: diffMax,
+      ticks: diffTicks,
       label: (stat) => `${fmt(stat.median)}（${fmt(stat.min)}–${fmt(stat.max)}）`,
     },
   ];
@@ -431,9 +510,9 @@ function costChart() {
   out.push(legend(838, 46));
 
   for (const panel of panels) {
-    const labelWidth = 134;
-    const armWidth = 40;
-    const valueWidth = 112;
+    const labelWidth = 128;
+    const armWidth = 36;
+    const valueWidth = 124;
     const barLeft = panel.x + labelWidth + armWidth;
     const barRight = panel.x + panel.width - valueWidth;
     const x = (value) => barLeft + (value / panel.xMax) * (barRight - barLeft);
@@ -476,12 +555,13 @@ function costChart() {
     });
   }
 
-  out.push(
-    text(32, 424, '判定耗时：AINS 臂的 pnpm verify 额外包含契约生成/校验与内置 API/UI 验收；plain 臂为类型检查 + 测试 + 构建。', {
-      size: 12,
-      fill: C.muted,
-    }),
-  );
+  const plainAgg = aggregate('plain');
+  const ainsAgg = aggregate('ains');
+  const judgeNote = hasFlakeRecheck && ainsAgg.passed < plainAgg.passed
+    ? `判定耗时：AINS 的 pnpm verify 含契约校验与内置 API/UI 验收；T1 上界 ${fmt(round(maxJudge, 1))}s 来自 ains-t1-r3 的 15s 超时抖动（复判 ${sec(data.diagnosticRecheck.judgeMs / 1000)}）。`
+    : '判定耗时：AINS 臂的 pnpm verify 额外包含契约生成/校验与内置 API/UI 验收；plain 臂为类型检查 + 测试 + 构建。';
+
+  out.push(text(32, 424, judgeNote, { size: 12, fill: C.muted }));
   out.push(
     text(32, 444, '变更规模为改动前后 shasum 的 diff 行数（新增 + 删除），不含依赖、构建产物、package.json 与锁文件。', {
       size: 12,
@@ -493,7 +573,7 @@ function costChart() {
     W,
     H,
     'AINS 与普通工程的判定耗时与变更规模',
-    '左：外部判定耗时中位数与范围；右：模型改动 diff 行数中位数与范围。两臂改动规模相近，AINS 判定耗时更高。',
+    `左：外部判定耗时中位数与范围（AINS ${sec(ainsAgg.judgeMedian)} vs plain ${sec(plainAgg.judgeMedian)}）；右：diff 行数中位数与范围（AINS ${fmt(ainsAgg.diffMedian)} vs plain ${fmt(plainAgg.diffMedian)}）。`,
     out.join('\n'),
   );
 }

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="468" viewBox="0 0 960 468" role="img" aria-labelledby="title desc">
 <title id="title">AINS 与普通工程的判定耗时与变更规模</title>
-<desc id="desc">左：外部判定耗时中位数与范围；右：模型改动 diff 行数中位数与范围。两臂改动规模相近，AINS 判定耗时更高。</desc>
+<desc id="desc">左：外部判定耗时中位数与范围（AINS 8.2s vs plain 4.1s）；右：diff 行数中位数与范围（AINS 372 vs plain 473）。</desc>
 <rect x="0.5" y="0.5" width="959" height="467" rx="12" fill="#ffffff" stroke="#dfe5ee"/>
 <g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', Roboto, Arial, sans-serif">
 <text x="32" y="46" font-size="20" fill="#0f1b2d" font-weight="700">流程开销与变更规模</text>
@@ -10,92 +10,94 @@
 <rect x="902" y="36" width="12" height="12" rx="3" fill="#9aa7b8"/>
 <text x="920" y="46" font-size="12" fill="#5b6b80">plain</text>
 <text x="32" y="112" font-size="13" fill="#0f1b2d" font-weight="600">外部判定耗时（秒）</text>
-<line x1="206" y1="134" x2="206" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="206" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">0</text>
-<line x1="244.5" y1="134" x2="244.5" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="244.5" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">5</text>
-<line x1="283" y1="134" x2="283" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="283" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">10</text>
-<line x1="321.5" y1="134" x2="321.5" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="321.5" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">15</text>
-<line x1="360" y1="134" x2="360" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="360" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">20</text>
+<line x1="196" y1="134" x2="196" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="196" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">0</text>
+<line x1="226.4" y1="134" x2="226.4" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="226.4" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">5</text>
+<line x1="256.8" y1="134" x2="256.8" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="256.8" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">10</text>
+<line x1="287.2" y1="134" x2="287.2" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="287.2" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">15</text>
+<line x1="317.6" y1="134" x2="317.6" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="317.6" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">20</text>
+<line x1="348" y1="134" x2="348" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="348" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">25</text>
 <text x="32" y="170" font-size="12" fill="#0f1b2d" font-weight="600">T1 字段扩展</text>
-<text x="166" y="158" font-size="11" fill="#5b6b80">plain</text>
-<rect x="206" y="150" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="232.02" y1="154" x2="265.34" y2="154" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="233.5" cy="154" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="158" font-size="11" fill="#0f1b2d" text-anchor="end">3.6s（3.4–7.7）</text>
-<text x="166" y="198" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="206" y="190" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="309.38" y1="194" x2="322.81" y2="194" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="320.3" cy="194" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="198" font-size="11" fill="#0f1b2d" text-anchor="end">14.8s（13.4–15.2）</text>
+<text x="160" y="158" font-size="11" fill="#5b6b80">plain</text>
+<rect x="196" y="150" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="218.03" y1="154" x2="220.95" y2="154" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="218.25" cy="154" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472" y="158" font-size="11" fill="#0f1b2d" text-anchor="end">3.7s（3.6–4.1）</text>
+<text x="160" y="198" font-size="11" fill="#5b6b80">AINS</text>
+<rect x="196" y="190" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="240.34" y1="194" x2="333.56" y2="194" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="244.77" cy="194" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472" y="198" font-size="11" fill="#0f1b2d" text-anchor="end">8.0s（7.3–22.6）</text>
 <text x="32" y="250" font-size="12" fill="#0f1b2d" font-weight="600">T2 建档限制</text>
-<text x="166" y="238" font-size="11" fill="#5b6b80">plain</text>
-<rect x="206" y="230" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="230.43" y1="234" x2="234.48" y2="234" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="231.16" cy="234" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="238" font-size="11" fill="#0f1b2d" text-anchor="end">3.3s（3.2–3.7）</text>
-<text x="166" y="278" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="206" y="270" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="311.38" y1="274" x2="322.9" y2="274" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="322.78" cy="274" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="278" font-size="11" fill="#0f1b2d" text-anchor="end">15.2s（13.7–15.2）</text>
+<text x="160" y="238" font-size="11" fill="#5b6b80">plain</text>
+<rect x="196" y="230" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="216.89" y1="234" x2="220.92" y2="234" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="219.18" cy="234" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472" y="238" font-size="11" fill="#0f1b2d" text-anchor="end">3.8s（3.4–4.1）</text>
+<text x="160" y="278" font-size="11" fill="#5b6b80">AINS</text>
+<rect x="196" y="270" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="239.13" y1="274" x2="245.94" y2="274" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="243.49" cy="274" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472" y="278" font-size="11" fill="#0f1b2d" text-anchor="end">7.8s（7.1–8.2）</text>
 <text x="32" y="330" font-size="12" fill="#0f1b2d" font-weight="600">T3 同名删除 + 联系人</text>
-<text x="166" y="318" font-size="11" fill="#5b6b80">plain</text>
-<rect x="206" y="310" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="256.37" y1="314" x2="258.34" y2="314" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="256.44" cy="314" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="318" font-size="11" fill="#0f1b2d" text-anchor="end">6.6s（6.5–6.8）</text>
-<text x="166" y="358" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="206" y="350" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="334" y1="354" x2="346.32" y2="354" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="338.86" cy="354" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="472" y="358" font-size="11" fill="#0f1b2d" text-anchor="end">17.3s（16.6–18.2）</text>
+<text x="160" y="318" font-size="11" fill="#5b6b80">plain</text>
+<rect x="196" y="310" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="235.48" y1="314" x2="243.58" y2="314" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="236.16" cy="314" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472" y="318" font-size="11" fill="#0f1b2d" text-anchor="end">6.6s（6.5–7.8）</text>
+<text x="160" y="358" font-size="11" fill="#5b6b80">AINS</text>
+<rect x="196" y="350" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="249.8" y1="354" x2="254.74" y2="354" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="253.74" cy="354" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472" y="358" font-size="11" fill="#0f1b2d" text-anchor="end">9.5s（8.8–9.7）</text>
 <text x="488" y="112" font-size="13" fill="#0f1b2d" font-weight="600">变更规模（diff 行数）</text>
-<line x1="662" y1="134" x2="662" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="662" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">0</text>
-<line x1="707.29" y1="134" x2="707.29" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="707.29" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">500</text>
-<line x1="752.59" y1="134" x2="752.59" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="752.59" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">1000</text>
-<line x1="797.88" y1="134" x2="797.88" y2="366" stroke="#e8edf4" stroke-width="1"/>
-<text x="797.88" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">1500</text>
+<line x1="652" y1="134" x2="652" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="652" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">0</text>
+<line x1="702.67" y1="134" x2="702.67" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="702.67" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">600</text>
+<line x1="753.33" y1="134" x2="753.33" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="753.33" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">1200</text>
+<line x1="804" y1="134" x2="804" y2="366" stroke="#e8edf4" stroke-width="1"/>
+<text x="804" y="380" font-size="11" fill="#5b6b80" text-anchor="middle">1800</text>
 <text x="488" y="170" font-size="12" fill="#0f1b2d" font-weight="600">T1 字段扩展</text>
-<text x="622" y="158" font-size="11" fill="#5b6b80">plain</text>
-<rect x="662" y="150" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="684.74" y1="154" x2="702.49" y2="154" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="688.45" cy="154" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="158" font-size="11" fill="#0f1b2d" text-anchor="end">292（251–447）</text>
-<text x="622" y="198" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="662" y="190" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="688.9" y1="194" x2="747.42" y2="194" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="691.44" cy="194" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="198" font-size="11" fill="#0f1b2d" text-anchor="end">325（297–943）</text>
+<text x="616" y="158" font-size="11" fill="#5b6b80">plain</text>
+<rect x="652" y="150" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="674.29" y1="154" x2="691.94" y2="154" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="676.32" cy="154" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
+<text x="928" y="158" font-size="11" fill="#0f1b2d" text-anchor="end">288（264–473）</text>
+<text x="616" y="198" font-size="11" fill="#5b6b80">AINS</text>
+<rect x="652" y="190" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="667.79" y1="194" x2="670.75" y2="194" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="669.31" cy="194" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
+<text x="928" y="198" font-size="11" fill="#0f1b2d" text-anchor="end">205（187–222）</text>
 <text x="488" y="250" font-size="12" fill="#0f1b2d" font-weight="600">T2 建档限制</text>
-<text x="622" y="238" font-size="11" fill="#5b6b80">plain</text>
-<rect x="662" y="230" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="688" y1="234" x2="694.79" y2="234" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="690.9" cy="234" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="238" font-size="11" fill="#0f1b2d" text-anchor="end">319（287–362）</text>
-<text x="622" y="278" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="662" y="270" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="692.17" y1="274" x2="698.6" y2="274" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="696.33" cy="274" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="278" font-size="11" fill="#0f1b2d" text-anchor="end">379（333–404）</text>
+<text x="616" y="238" font-size="11" fill="#5b6b80">plain</text>
+<rect x="652" y="230" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="674.04" y1="234" x2="693.21" y2="234" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="680.54" cy="234" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
+<text x="928" y="238" font-size="11" fill="#0f1b2d" text-anchor="end">338（261–488）</text>
+<text x="616" y="278" font-size="11" fill="#5b6b80">AINS</text>
+<rect x="652" y="270" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="681.72" y1="274" x2="692.7" y2="274" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="683.41" cy="274" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
+<text x="928" y="278" font-size="11" fill="#0f1b2d" text-anchor="end">372（352–482）</text>
 <text x="488" y="330" font-size="12" fill="#0f1b2d" font-weight="600">T3 同名删除 + 联系人</text>
-<text x="622" y="318" font-size="11" fill="#5b6b80">plain</text>
-<rect x="662" y="310" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="749.51" y1="314" x2="809.21" y2="314" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="779.22" cy="314" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="318" font-size="11" fill="#0f1b2d" text-anchor="end">1294（966–1625）</text>
-<text x="622" y="358" font-size="11" fill="#5b6b80">AINS</text>
-<rect x="662" y="350" width="154" height="8" rx="4" fill="#f1f5f9"/>
-<line x1="742.35" y1="354" x2="790.27" y2="354" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
-<circle cx="767.54" cy="354" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
-<text x="928" y="358" font-size="11" fill="#0f1b2d" text-anchor="end">1165（887–1416）</text>
-<text x="32" y="424" font-size="12" fill="#5b6b80">判定耗时：AINS 臂的 pnpm verify 额外包含契约生成/校验与内置 API/UI 验收；plain 臂为类型检查 + 测试 + 构建。</text>
+<text x="616" y="318" font-size="11" fill="#5b6b80">plain</text>
+<rect x="652" y="310" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="735.77" y1="314" x2="787.87" y2="314" stroke="#9aa7b8" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="779.76" cy="314" r="5.5" fill="#9aa7b8" stroke="#ffffff" stroke-width="1.5"/>
+<text x="928" y="318" font-size="11" fill="#0f1b2d" text-anchor="end">1513（992–1609）</text>
+<text x="616" y="358" font-size="11" fill="#5b6b80">AINS</text>
+<rect x="652" y="350" width="152" height="8" rx="4" fill="#f1f5f9"/>
+<line x1="694.39" y1="354" x2="700.56" y2="354" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" opacity="0.4"/>
+<circle cx="700.39" cy="354" r="5.5" fill="#2f6fed" stroke="#ffffff" stroke-width="1.5"/>
+<text x="928" y="358" font-size="11" fill="#0f1b2d" text-anchor="end">573（502–575）</text>
+<text x="32" y="424" font-size="12" fill="#5b6b80">判定耗时：AINS 的 pnpm verify 含契约校验与内置 API/UI 验收；T1 上界 22.6s 来自 ains-t1-r3 的 15s 超时抖动（复判 7.4s）。</text>
 <text x="32" y="444" font-size="12" fill="#5b6b80">变更规模为改动前后 shasum 的 diff 行数（新增 + 删除），不含依赖、构建产物、package.json 与锁文件。</text>
 </g>
 </svg>

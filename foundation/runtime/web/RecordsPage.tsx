@@ -187,6 +187,7 @@ export function recordsPage(model: Model): FrontendContribution & { pages: [Page
     const formRef = useRef<HTMLFormElement>(null);
     const addButtonRef = useRef<HTMLButtonElement>(null);
     const triggerRef = useRef<HTMLElement | null>(null);
+    const openerRef = useRef<HTMLElement | null>(null);
     const alertRef = useRef<HTMLParagraphElement>(null);
     const pendingFocusRef = useRef<{ fieldKey?: string } | null>(null);
     const [editing, setEditing] = useState<Item | null>(null);
@@ -234,8 +235,10 @@ export function recordsPage(model: Model): FrontendContribution & { pages: [Page
     }, [pending, fieldErrors, formError]);
 
     function open(item: Item | null, remove = false, trigger?: HTMLElement | null) {
-      triggerRef.current = trigger
+      const opener = trigger
         ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      openerRef.current = opener;
+      triggerRef.current = opener;
       pendingRef.current = false;
       pendingFocusRef.current = null;
       setPending(false);
@@ -250,7 +253,18 @@ export function recordsPage(model: Model): FrontendContribution & { pages: [Page
 
     function restoreFocus() {
       const trigger = triggerRef.current;
+      const opener = openerRef.current;
       triggerRef.current = null;
+      openerRef.current = null;
+      const active = document.activeElement;
+      const shouldRestore =
+        !active ||
+        active === document.body ||
+        active === document.documentElement ||
+        Boolean(dialog.current?.contains(active)) ||
+        (opener !== null && active === opener) ||
+        (trigger !== null && active === trigger);
+      if (!shouldRestore) return;
       const target = trigger && trigger.isConnected ? trigger : addButtonRef.current;
       target?.focus();
     }
