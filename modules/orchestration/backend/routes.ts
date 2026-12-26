@@ -12,7 +12,7 @@ import {
   type ProcessRecord,
   type WorkflowDefinition,
 } from './types.js';
-import type { WorkflowRuntime } from './workflow-runtime.js';
+import type { ReconcileItemInput, WorkflowRuntime } from './workflow-runtime.js';
 import type { WorkflowRegistry } from './workflow-registry.js';
 import type { WorkerSessionService } from './sessions.js';
 import type { PolicyManagementService } from './management.js';
@@ -244,7 +244,18 @@ export function registerOrchestrationRoutes(
     app.post('/api/v2/worker-sessions/:id/poll', async (request) => {
       const worker = authenticateWorker(sessions, request);
       const { id } = request.params as { id: string };
-      return ok(sessions.poll(worker, id, requestBody(request)));
+      const controller = new AbortController();
+      const onClose = () => {
+        if (!request.raw.complete) controller.abort();
+      };
+      request.raw.on('close', onClose);
+      try {
+        return ok(
+          await sessions.pollWait(worker, id, requestBody(request), controller.signal),
+        );
+      } finally {
+        request.raw.off('close', onClose);
+      }
     });
 
     app.post('/api/v2/tasks/:taskId/report', async (request) => {
@@ -345,12 +356,26 @@ export function registerOrchestrationRoutes(
       });
     });
 
+    app.post('/api/v2/reconciliation/:itemId/resolve', async (request) => {
+      const context = contextFromRequest(request);
+      requireOperator(context);
+      const { itemId } = request.params as { itemId: string };
+      return ok(
+        runtime.reconcileItem(
+          context,
+          itemId,
+          requestBody(request) as unknown as ReconcileItemInput,
+        ),
+      );
+    });
+
     app.get('/api/v2/reconciliation', async (request) => {
       const context = contextFromRequest(request);
       const rows = db
         .prepare(
           `SELECT item_id, process_id, task_id, attempt, operation_id, capability_key,
-                  capability_version, kind, reason, evidence_json, status, created_at, updated_at
+                  capability_version, kind, reason, evidence_json, status,
+                  resolution_json, resolved_at, resolved_by, created_at, updated_at
            FROM reconciliation_items
            WHERE environment = ? AND tenant_id = ? AND app_id = ?
            ORDER BY id DESC LIMIT 200`,
@@ -371,25 +396,40 @@ export function registerOrchestrationRoutes(
         reason: string;
         evidence_json: string | null;
         status: string;
+        resolution_json: string | null;
+        resolved_at: string | null;
+        resolved_by: string | null;
         created_at: string;
         updated_at: string;
       }>;
       return ok({
-        items: rows.map((row) => ({
-          itemId: row.item_id,
-          processId: row.process_id,
-          taskId: row.task_id,
-          attempt: row.attempt,
-          operationId: row.operation_id,
-          capabilityKey: row.capability_key,
-          capabilityVersion: row.capability_version,
-          kind: row.kind,
-          reason: row.reason,
-          evidence: row.evidence_json ? JSON.parse(row.evidence_json) : null,
-          status: row.status,
-          createdAt: row.created_at,
-          updatedAt: row.updated_at,
-        })),
+        items: rows.map((row) => {
+          const resolution = row.resolution_json
+            ? (JSON.parse(row.resolution_json) as Record<string, unknown>)
+            : null;
+          return {
+            itemId: row.item_id,
+            processId: row.process_id,
+            taskId: row.task_id,
+            attempt: row.attempt,
+            operationId: row.operation_id,
+            capabilityKey: row.capability_key,
+            capabilityVersion: row.capability_version,
+            kind: row.kind,
+            reason: row.reason,
+            evidence: row.evidence_json ? JSON.parse(row.evidence_json) : null,
+            status: row.status,
+            resolution:
+              resolution && typeof resolution.resolution === 'string'
+                ? resolution.resolution
+                : null,
+            resolutionDetails: resolution,
+            resolvedAt: row.resolved_at,
+            resolvedBy: row.resolved_by,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          };
+        }),
       });
     });
   }

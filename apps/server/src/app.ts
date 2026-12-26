@@ -44,6 +44,7 @@ import type {
   RegisterOrchestrationRoutes,
   ReleaseManifest,
   RuntimePolicies as PlatformRuntimePolicies,
+  TaskQueueNotifier,
   WorkerSessionService,
   WorkflowRegistry,
   WorkflowRuntime,
@@ -84,6 +85,7 @@ export interface RootApp {
   contracts: ContractRegistry;
   capabilities: GovernanceCapabilityRegistry;
   registry: WorkflowRegistry;
+  notifier: TaskQueueNotifier;
   runtime: WorkflowRuntime;
   heartbeatStore: HeartbeatStore;
   taskStats: TaskStatsProvider;
@@ -198,6 +200,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     definitions: never[],
     capabilities: GovernanceCapabilityRegistry,
   ) => WorkflowRegistry;
+  const TaskQueueNotifierCtor = orchestrationEntry.TaskQueueNotifier as new () => TaskQueueNotifier;
   const WorkflowRuntimeCtor = orchestrationEntry.WorkflowRuntime as new (options: {
     db: DatabaseConnection;
     registry: WorkflowRegistry;
@@ -209,6 +212,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     queueWaitMs?: number;
     environment?: string;
     policies?: PlatformRuntimePolicies;
+    notifier?: TaskQueueNotifier;
     now?: () => Date;
   }) => WorkflowRuntime;
   const createTaskStatsProvider = orchestrationEntry.createTaskStatsProvider as (db: DatabaseConnection) => TaskStatsProvider;
@@ -223,6 +227,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     releases?: ReleaseManifest[];
     policies?: PlatformRuntimePolicies;
     runtime?: WorkflowRuntime;
+    notifier?: TaskQueueNotifier;
   }) => WorkerSessionService;
   const RuntimePoliciesCtor = orchestrationEntry.RuntimePolicies as new (options: {
     db: DatabaseConnection;
@@ -272,6 +277,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     environment,
     now: options.now,
   });
+  const notifier = new TaskQueueNotifierCtor();
   const runtime = new WorkflowRuntimeCtor({
     db,
     registry,
@@ -283,6 +289,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     queueWaitMs: options.queueWaitMs,
     environment,
     policies,
+    notifier,
     now: options.now,
   });
   const serviceCatalog = loadServiceDescriptions(assets.serviceDirs);
@@ -296,6 +303,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     releases,
     policies,
     runtime,
+    notifier,
   });
   const management = new PolicyManagementServiceCtor({
     db,
@@ -448,11 +456,19 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
           `[AINS] background timeout sweep failed (${sanitizedSweepFailureCode(error)})`,
         );
       }
+      try {
+        sessions.cleanupExpired();
+      } catch (error) {
+        console.warn(
+          `[AINS] background expired cleanup failed (${sanitizedSweepFailureCode(error)})`,
+        );
+      }
     }, sweepIntervalMs);
     janitorTimer.unref?.();
   }
 
   app.addHook('onClose', async () => {
+    notifier.close();
     stopJanitor();
     appClosed = true;
     db.close();
@@ -460,6 +476,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
 
   let closePromise: Promise<void> | undefined;
   const close = (): Promise<void> => {
+    notifier.close();
     stopJanitor();
     if (!appClosed) {
       closePromise ??= app.close().finally(() => {
@@ -477,6 +494,7 @@ export async function buildRootApp(options: RootAppOptions): Promise<RootApp> {
     contracts,
     capabilities,
     registry,
+    notifier,
     runtime,
     heartbeatStore,
     taskStats,

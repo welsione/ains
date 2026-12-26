@@ -428,7 +428,7 @@ export class ConsoleCommandService implements ConsoleCommandProvider {
         | undefined;
       if (!row) throw notFound('process');
       const blockers =
-        row.state === 'RUNNING'
+        row.state === 'RUNNING' || row.state === 'PENDING_RECONCILIATION'
           ? []
           : [{ code: 'PROCESS_ALREADY_FINALIZED', message: `Process is ${row.state} and cannot be cancelled` }];
       const revision = this.policies.getRevision(context);
@@ -1046,7 +1046,10 @@ export class ConsoleCommandService implements ConsoleCommandProvider {
             'Process no longer exists; preview again before submitting',
           );
         }
-        if (currentProcess.state !== 'RUNNING') {
+        if (
+          currentProcess.state !== 'RUNNING' &&
+          currentProcess.state !== 'PENDING_RECONCILIATION'
+        ) {
           throw conflict(
             'PREVIEW_STALE',
             'Process state changed after preview; preview again before submitting',

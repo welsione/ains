@@ -366,6 +366,9 @@ export function ensureOrchestrationSchema(
       reason TEXT NOT NULL,
       evidence_json TEXT,
       status TEXT NOT NULL DEFAULT 'OPEN',
+      resolution_json TEXT,
+      resolved_at TEXT,
+      resolved_by TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -389,6 +392,9 @@ export function ensureOrchestrationSchema(
       created_at TEXT NOT NULL,
       PRIMARY KEY (environment, tenant_id, app_id, principal_id, action, request_id)
     );
+
+    CREATE INDEX IF NOT EXISTS idx_request_receipts_expires
+      ON request_receipts (expires_at);
 
     CREATE TABLE IF NOT EXISTS policy_scopes (
       environment TEXT NOT NULL,
@@ -448,6 +454,9 @@ export function ensureOrchestrationSchema(
       consumed_command_id TEXT
     );
 
+    CREATE INDEX IF NOT EXISTS idx_change_previews_expires
+      ON change_previews (expires_at);
+
     CREATE TABLE IF NOT EXISTS console_commands (
       command_id TEXT PRIMARY KEY,
       environment TEXT NOT NULL,
@@ -499,6 +508,15 @@ export function ensureOrchestrationSchema(
   ensureColumn(db, 'tasks', 'cancel_requested_at', 'TEXT');
   ensureColumn(db, 'tasks', 'last_diagnosis_json', 'TEXT');
   ensureColumn(db, 'worker_sessions', 'storage_scope', "TEXT NOT NULL DEFAULT 'local'");
+  ensureColumn(db, 'reconciliation_items', 'resolution_json', 'TEXT');
+  ensureColumn(db, 'reconciliation_items', 'resolved_at', 'TEXT');
+  ensureColumn(db, 'reconciliation_items', 'resolved_by', 'TEXT');
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_request_receipts_expires
+      ON request_receipts (expires_at);
+    CREATE INDEX IF NOT EXISTS idx_change_previews_expires
+      ON change_previews (expires_at);
+  `);
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_tasks_scope_capability_created
       ON tasks (tenant_id, app_id, capability_key, capability_version, created_at DESC, id DESC);
